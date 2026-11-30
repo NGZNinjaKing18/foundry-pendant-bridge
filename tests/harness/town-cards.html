@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Town Cards Harness</title>
+<style>
+/* Dev harness (not loaded by Foundry): the REAL scripts/town-cards.js with stand-in chat messages that reach only
+   whom they are whispered to, on real PIXI 7. Serve the Downloads folder (launch config "campaign-page-harness") and
+   open /foundry-pendant-bridge/tests/harness/town-cards.html */
+body { margin: 0; background: #0b0a10; color: #e7e1d4; font: 13px/1.4 sans-serif; }
+#bar { display: flex; gap: 12px; align-items: center; padding: 8px 12px; background: #151515; border-bottom: 1px solid #333; }
+#bar select { background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 8px; font: inherit; }
+#view { display: block; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <label>Town cards <select id="mode"><option value="off">Off</option><option value="gm" selected>DM only</option><option value="all">On</option></select></label>
+  <label>Viewing as <select id="who"><option value="gm">GM</option><option value="ana">Ana</option><option value="bo">Bo</option></select></label>
+  <label>Zoom <input id="zoom" type="range" min="0.2" max="2" step="0.02" value="0.25"></label>
+  <span id="log"></span>
+</div>
+<canvas id="view"></canvas>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/7.4.2/pixi.min.js"></script>
+<script type="module">
+window.onerror = (m) => { document.getElementById('log').textContent = 'ERROR ' + m }
+const hooks = {}
+globalThis.Hooks = { on: (n, f) => { (hooks[n] ||= []).push(f) }, once: (n, f) => { (hooks[n] ||= []).push(f) }, callAll: (n, ...a) => { for (const f of hooks[n] || []) f(...a) } }
+const settings = { townCards: 'gm' }, reg = {}
+const gm = { id: 'gm', isGM: true, active: true }, users = [gm, { id: 'ana', isGM: false }, { id: 'bo', isGM: false }]
+users.activeGM = gm
+let server = [], n = 0, viewer = gm          // what Foundry's server holds; each client gets only its whispers (and its own)
+const sees = (m) => m.whisper.includes(viewer.id) || m.author === viewer.id
+class Msg {
+  constructor(d) { Object.assign(this, d, { id: 'm' + ++n, author: 'gm' }) }
+  async update(p) { for (const [k, v] of Object.entries(p)) { const path = k.split('.'), last = path.pop(); let o = this; for (const s of path) o = o[s]; o[last] = v } Hooks.callAll('updateChatMessage', this) }
+  async delete() { server = server.filter(m => m !== this); Hooks.callAll('deleteChatMessage', this) }
+}
+globalThis.ChatMessage = { create: async (d) => { const m = new Msg(d); server.push(m); Hooks.callAll('createChatMessage', m) } }
+const D = { sceneX: 250, sceneY: 160, sceneWidth: 4000, sceneHeight: 2400, width: 4500, height: 2720 }
+const scene = { id: 's1', dimensions: D }
+globalThis.game = {
+  get user() { return viewer }, users,
+  settings: { get: (m, k) => settings[k], register: (m, k, o) => { reg[k] = o }, set: async (m, k, v) => { settings[k] = v; reg[k]?.onChange?.(v) } },
+  scenes: { get: (id) => (id === 's1' ? scene : null) },
+  messages: { filter: (f) => server.filter(sees).filter(f), find: (f) => server.filter(sees).find(f), get: (id) => server.find(m => m.id === id) },
+}
+const W = 1100, H = 640
+const app = new PIXI.Application({ view: document.getElementById('view'), width: W, height: H, background: 0x0b0a10, resolution: devicePixelRatio || 1, autoDensity: true, antialias: true })
+const primary = new PIXI.Container()
+primary.sortableChildren = true
+primary.sortChildren = function () { this.children.sort((a, b) => ((a.elevation || 0) - (b.elevation || 0)) || ((a.sortLayer || 0) - (b.sortLayer || 0)) || ((a.sort || 0) - (b.sort || 0))); this.sortDirty = false }
+app.stage.addChild(primary)
+globalThis.canvas = { ready: true, dimensions: D, stage: app.stage, primary, app, scene, performance: { mode: 2 } }
+const S = (x, y) => [D.sceneX + x * D.sceneWidth, D.sceneY + y * D.sceneHeight]
+const bg = new PIXI.Graphics(); bg.sortLayer = 0
+bg.beginFill(0x55603f).drawRect(D.sceneX, D.sceneY, D.sceneWidth, D.sceneHeight).endFill()
+primary.addChild(bg)
+const dot = (x, y, c, layer) => { const g = new PIXI.Graphics(); g.sortLayer = layer; g.beginFill(c).drawCircle(0, 0, 26).endFill(); g.position.set(...S(x, y)); primary.addChild(g) }
+dot(0.3, 0.4, 0xffd166, 650); dot(0.6, 0.6, 0xffd166, 650); dot(0.335, 0.33, 0xc0392b, 700)   // two towns, a token over a card
+app.ticker.add(() => { if (primary.sortDirty) primary.sortChildren() })
+
+const T = window.__T = await import('/foundry-pendant-bridge/scripts/town-cards.js?v=' + Date.now())
+Hooks.callAll('init')
+const pic = (title, tone, box) => { const c = document.createElement('canvas'); c.width = box.w * 3; c.height = box.h * 3; const g = c.getContext('2d'); g.scale(3, 3); g.translate(-box.x, -box.y)
+  g.strokeStyle = '#c9a25c'; g.lineWidth = 3; g.setLineDash([6, 3]); g.beginPath(); g.moveTo(0, 0); g.lineTo(40, -60); g.stroke(); g.setLineDash([])
+  g.fillStyle = tone; g.fillRect(-20, -260, 240, 200); g.fillStyle = '#fff'; g.font = '600 20px sans-serif'; g.fillText(title, 0, -220); return c.toDataURL('image/webp', 0.9) }
+const box = { x: -30, y: -270, w: 260, h: 280 }
+const card = (key, name, x, y, band, sig) => T.cardsPut({ key, sceneId: 's1', sig, mode: settings.townCards, x, y, unit: 0.2 / 1000, band, light: true, variants: [
+  { to: 'gm', src: pic(name + ' (all of it)', '#5b3f6e', box), box }, { to: 'rest', except: ['bo'], src: pic(name + ' (players)', '#3f5b6e', box), box }, { to: ['bo'], src: pic(name + ' (Bo)', '#6e5b3f', box), box } ] })
+const send = async () => { const was = viewer; viewer = gm; await card('s1|m|a', 'Saltgate', 0.3, 0.4, null, settings.townCards); await card('s1|m|b', 'Omacatl', 0.6, 0.6, { min: 2, max: null }, settings.townCards); await T.cardsKeep({ keys: ['s1|m|a', 's1|m|b'] }); viewer = was; redraw() }
+const redraw = () => { T.drawCards(); say() }
+const say = () => { document.getElementById('log').textContent = `server ${server.length} · this client ${server.filter(sees).length} · cards showing ${T.cardTowns().size}` }
+const cam = () => { const z = +document.getElementById('zoom').value; app.stage.scale.set(z); app.stage.position.set(W / 2 - S(0.45, 0.5)[0] * z, H / 2 - S(0.45, 0.5)[1] * z); Hooks.callAll('canvasPan'); setTimeout(say, 60) }
+T.setCardsSender(() => setTimeout(send, 30))
+Hooks.callAll('canvasReady'); cam(); await send(); setTimeout(say, 200)
+document.getElementById('zoom').addEventListener('input', cam)
+document.getElementById('mode').addEventListener('change', async (e) => { const was = viewer; viewer = gm; await game.settings.set('pendant-bridge', 'townCards', e.target.value); await new Promise(r => setTimeout(r, 60)); viewer = was; setTimeout(redraw, 300) })
+document.getElementById('who').addEventListener('change', (e) => { viewer = users.find(u => u.id === e.target.value); redraw(); setTimeout(say, 200) })
+</script>
+</body>
+</html>

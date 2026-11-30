@@ -38,6 +38,7 @@ import { setMusicSender, setMusicState, musicNote } from "./music-panel.js"   //
 import { timelineStatus, applyFromRealm, broadcastFromRealm, isTimelineWriter } from "./timeline.js"
 import { setMapBuilders, mapViewsState, mapViewsSet, mapSend, mapViewsEdit, mapRemove, mapReveal } from "./mapviews.js"
 import {} from "./realm-layer.js"   // draws the sent World Map itself (records in flags.realm)
+import { cardsState, cardsSet, cardsPut, cardsKeep, setCardsSender } from "./town-cards.js"   // RealmScreen's placed town cards on its map scenes
 import { skyState, skySet, setSkySender } from "./realm-sky.js"   // the time of day + weather over map scenes (flags.sky)
 import { nestSet } from "./realm-nest.js"   // zoom into a nested map → fade through to its scene (flags.nest)
 import {} from "./scene-doors.js"   // GM-only signs on a scene that lead to another scene (flags.doors)
@@ -513,6 +514,7 @@ const bridge = {
     }
 
     reg("createChatMessage", (msg) => {
+      if (msg.flags?.[MOD]?.townCard) return   // a town card's hidden message is not chat
       this.send({ type: "chat.message", message: serializeChat(msg) })
     })
     reg("deleteChatMessage", (msg) => {
@@ -642,6 +644,7 @@ const bridge = {
 }
 setClockSender((m) => bridge.send(m))
 setSkySender((m) => bridge.send(m))
+setCardsSender((m) => bridge.send(m))
 setCampaignSender((m) => bridge.send(m))
 setPartySender((m) => bridge.send(m))
 setTripSender((m) => bridge.send(m))
@@ -1076,7 +1079,7 @@ function snapshotState() {
     catch (e) { console.warn("[pendant-bridge] skipping actor", a?.id, a?.name, e) }
   }
   const recentChat = []
-  for (const m of game.messages.contents.slice(-50)) {
+  for (const m of game.messages.contents.filter(m => !m.flags?.[MOD]?.townCard).slice(-50)) {
     try { recentChat.push(serializeChat(m)) }
     catch (e) { console.warn("[pendant-bridge] skipping chat msg", m?.id, e) }
   }
@@ -3886,6 +3889,15 @@ async function handleCommand(msg) {
       return bridge.reply(msg.reqId, { type: "sky.state", ok: true, ...skyState(msg) })
     case "sky.set":
       return bridge.reply(msg.reqId, { type: "sky.set", ...(await skySet(msg)) })
+    // Town cards (scripts/town-cards.js): the GM's switch and what is here; one card; the list to keep.
+    case "cards.state":
+      return bridge.reply(msg.reqId, { type: "cards.state", ok: true, ...cardsState(msg) })
+    case "cards.set":
+      return bridge.reply(msg.reqId, { type: "cards.set", ...(await cardsSet(msg)) })
+    case "cards.put":
+      return bridge.reply(msg.reqId, { type: "cards.put", ...(await cardsPut(msg)) })
+    case "cards.keep":
+      return bridge.reply(msg.reqId, { type: "cards.keep", ...(await cardsKeep(msg)) })
     // Maps nested in maps (scripts/realm-nest.js): which scenes sit inside this one, and where.
     case "nest.set":
       return bridge.reply(msg.reqId, { type: "nest.set", ...(await nestSet(msg)) })

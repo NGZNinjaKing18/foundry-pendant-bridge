@@ -19,6 +19,7 @@
 
 import { viewsOf, realmRecords, showEverything, inView } from "./mapviews.js"
 import { seeing } from "./my-view.js"
+import { cardTowns } from "./town-cards.js"
 
 const SORT_LAYER = 650
 // RealmScreen's own font (bundled: styles/pendant-bridge.css @font-face, OFL licence in assets/fonts).
@@ -253,6 +254,7 @@ function update(full = false) {
   const { current } = viewsOf(canvas.scene)
   // A view showing borders → the ink markers in RealmScreen's colours; none → more of the nation's colour.
   const borders = S.borders = seeing("borders") && S.items.some(it => it.r.kind === "nation" && visibleFor(it.r, current))
+  const carded = cardTowns()   // a town whose card shows has no map name (the card says it, as on RealmScreen)
   for (const it of S.items) {
     const r = it.r
     const shown = visibleFor(r, current)
@@ -322,7 +324,7 @@ function update(full = false) {
       }
       if (it.name) {
         const L = r.label
-        const on = markerOn && inBand(z, r.nameZoom)
+        const on = markerOn && inBand(z, r.nameZoom) && !carded.has(String(r.id))
         it.name.visible = on
         if (!on) continue
         // In Foundry a town's name sits centred RIGHT UNDER its marker (the user, 2026-10-30 — not the map's
@@ -562,3 +564,4 @@ Hooks.on("updateScene", (scene, changes) => {
   if (f && ("realm" in f || "mapViews" in f || Object.keys(f).some(x => x.startsWith("-=realm")))) redrawRealm()
 })
 Hooks.on("pendantRealmRedraw", () => redrawRealm())
+Hooks.on("pendantTownCards", () => schedule())
