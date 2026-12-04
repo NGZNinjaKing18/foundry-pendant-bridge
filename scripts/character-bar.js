@@ -7,7 +7,8 @@
 //   [CK]
 //
 //  • art: double-click opens the sheet; the circle is the Armor Class.
-//  • weapon: left-click uses it; right-click (or a click on the small box) swaps primary ⇄ spare.
+//  • left-click: the weapon / picks roll, the small spare box swaps primary ⇄ spare.
+//  • right-click any box: change what's in it.
 //  • picks: a spell / feature / item; greys out with no spell slots or charges left.
 //  • fill a box by dragging from the character's sheet, or click an empty box (right-click a full
 //    one to change it).
@@ -224,7 +225,6 @@ function wire(bar, actor) {
     if (!t) return
     ev.preventDefault(); ev.stopPropagation()
     const slot = t.dataset.slot
-    if (slot === "primary" && saved().primary && saved().secondary) return swap()   // right-click the weapon = switch
     pickFor(slot, Number(t.dataset.i))
   })
   bar.addEventListener("keydown", ev => {
