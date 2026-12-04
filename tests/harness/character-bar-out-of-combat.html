@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Character Bar: out of combat (mockup)</title>
+<!-- MOCKUP (not built): the character bar's out-of-combat face, next to today's in-combat face (drawn by the
+     REAL scripts/character-bar-model.js). Same frame, same sizes, same click rules; only what sits in the boxes
+     changes. Serve the Downloads folder (launch config "campaign-page-harness") and open
+     /foundry-pendant-bridge/tests/harness/character-bar-out-of-combat.html -->
+<link rel="stylesheet" href="https://vtt.albuna.net/css/foundry2.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="../../styles/character-bar.css">
+<style>
+  body { display: block !important; overflow: auto !important; margin: 0; min-height: 100vh; background: radial-gradient(#3a4a36, #141a12); color: var(--color-light-1); font-family: var(--font-body, Signika, sans-serif); }
+  #harness { display: flex; gap: 6px; padding: 8px; align-items: center; }
+  #harness button { width: auto; padding: 0 10px; }
+  #harness .note { font-size: 12px; opacity: .8; }
+  .stage { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px 0 6px; }
+  .stage h3 { margin: 0; font-size: 13px; font-weight: 600; opacity: .8; border: none; }
+  .stage #hotbar, .stage .hotbar { position: relative; opacity: 1; margin: 0; }
+  ol.slots { list-style: none; margin: 0; padding: 0; }
+  .legend { max-width: 760px; margin: 6px auto 0; font-size: 13px; line-height: 1.45; columns: 2; column-gap: 28px; }
+  .legend b { color: var(--color-warm-1); }
+  .legend p { margin: 0 0 6px; break-inside: avoid; }
+
+  /* ── Out-of-combat additions (mockup) ── */
+  .hotbar .pb-cb-text { display: grid; place-items: center; align-content: center; gap: 2px; text-align: center; color: var(--pb-cb-text); line-height: 1; }
+  .hotbar .pb-cb-text b { font-size: calc(var(--hotbar-size) * .42); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hotbar .pb-cb-text small { font-size: var(--font-size-11, 11px); opacity: .8; letter-spacing: .02em; }
+  .hotbar .pb-cb-spare.pb-cb-text b { font-size: calc(var(--hotbar-size) * .17); }
+  .hotbar .pb-cb-ac.pb-cb-passive { font-size: var(--font-size-12, 12px); }
+  .hotbar .pb-cb-ac.pb-cb-passive i { position: absolute; top: -9px; font-size: 9px; opacity: .9; }
+  .hotbar .pb-cb-mode {
+    position: absolute; right: -8px; top: -8px; z-index: 2; width: 22px; height: 22px; box-sizing: border-box; display: grid; place-items: center;
+    border-radius: 6px; border: 2px solid var(--color-cool-4, #302831); background: var(--key-bg-color-full, var(--color-cool-5)); color: var(--pb-cb-text);
+    font-size: 11px; box-shadow: 0 0 4px rgba(0,0,0,.6); cursor: var(--cursor-pointer);
+  }
+  .hotbar .pb-cb-mode:hover { border-color: var(--color-warm-1); color: var(--color-warm-2); }
+  .hotbar .pb-cb-hprow { display: flex; gap: 4px; }
+  .hotbar .pb-cb-hprow .pb-cb-hp { flex: 1; }
+  #hotbar .pb-cb-rest {
+    box-sizing: border-box; flex: none; height: 20px; min-height: 0; margin: 0; padding: 0 7px; width: auto; cursor: var(--cursor-pointer);
+    border: 2px solid transparent; border-radius: 6px; background: var(--slot-color, var(--color-cool-5-90)); color: var(--pb-cb-text);
+    font-family: inherit; font-size: var(--font-size-11, 11px); font-weight: 600; line-height: 1; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .hotbar .pb-cb-rest:hover { border-color: var(--color-warm-1); color: var(--color-warm-2); }
+  .hotbar .pb-cb-hd { color: var(--pb-cb-text); opacity: .8; font-weight: 400; }
+</style>
+</head>
+<body class="vtt game system-dnd5e theme-dark">
+<div id="harness">
+  <button type="button" id="fight">Combat starts</button>
+  <button type="button" id="theme">Light / dark</button>
+  <span class="note" id="state"></span>
+</div>
+
+<div class="stage">
+  <h3>In combat (built, v0.159.12)</h3>
+  <aside id="hotbar" class="hotbar faded-ui flexrow pb-char-open" data-which="combat"><!-- both bars use id="hotbar" so the real CSS applies -->
+    <button type="button" class="pb-cb-back"><span>BACK</span></button>
+    <div class="slot-host"></div>
+    <div class="hotbar-controls flexrow">
+      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-caret-up"></button><button type="button" class="ui-control icon fa-solid fa-caret-down"></button></div>
+      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-lock-open"></button><button type="button" class="ui-control icon fa-solid fa-trash"></button></div>
+    </div>
+  </aside>
+</div>
+
+<div class="stage">
+  <h3>Out of combat (mockup)</h3>
+  <aside id="hotbar" class="hotbar faded-ui flexrow pb-char-open" data-which="out">
+    <button type="button" class="pb-cb-back"><span>BACK</span></button>
+    <div class="slot-host"></div>
+    <div class="hotbar-controls flexrow">
+      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-caret-up"></button><button type="button" class="ui-control icon fa-solid fa-caret-down"></button></div>
+      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-lock-open"></button><button type="button" class="ui-control icon fa-solid fa-trash"></button></div>
+    </div>
+  </aside>
+</div>
+
+<div class="legend">
+  <p><b>Same frame.</b> Same boxes, sizes, Back button and click rules as in combat. Left-click rolls or uses, right-click changes what's in a box, and the small box swaps.</p>
+  <p><b>Switches by itself.</b> When a fight starts with this character in the combat tracker, the bar turns into the combat bar. When the fight ends, it turns back. The small corner button on the art flips it by hand.</p>
+  <p><b>Art circle:</b> passive Perception instead of AC. Double-click still opens the sheet.</p>
+  <p><b>Big box:</b> your go-to skill check (Perception here), with a spare skill in the small box. It works like the weapon and spare.</p>
+  <p><b>3 picks:</b> a separate set for outside fights, like rituals, kits and tools. Same grey-out and charge count as in combat.</p>
+  <p><b>3 tiny buttons:</b> skill checks instead of saves (Stealth, Insight, Survival here). Right-click one to pick another skill.</p>
+  <p><b>Health row:</b> the same health strip, with Short rest and Long rest beside it. The hit dice left show on the Short rest button.</p>
+</div>
+
+<script>
+  const hooks = {}
+  window.Hooks = { on(n, f) { (hooks[n] ||= []).push(f) }, once() {}, callAll() {} }
+  const pic = (c, g) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' fill='${c}'/><text x='20' y='27' font-size='20' text-anchor='middle' fill='rgba(255,255,255,.85)'>${g}</text></svg>`)}`
+  const art = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#6b4a8a'/><stop offset='1' stop-color='#22142e'/></linearGradient></defs><rect width='100' height='100' fill='url(#g)'/><circle cx='50' cy='40' r='18' fill='#e8c7a0'/><path d='M20 100 C24 66 76 66 80 100Z' fill='#3b5d8f'/><path d='M30 36 C32 14 68 14 70 36 C62 26 38 26 30 36Z' fill='#5a2d1b'/></svg>`)}`
+  window.PIC = pic; window.ART = art
+  if (new URLSearchParams(location.search).has("light")) document.body.classList.replace("theme-dark", "theme-light")
+</script>
+<script type="module">
+  import { barHtml } from "../../scripts/character-bar-model.js"
+  const pic = window.PIC, art = window.ART
+  // In combat: the real markup from the built bar.
+  const combat = {
+    id: "ayla", name: "Ayla Venn", img: art, ac: 17,
+    hp: { value: 31, max: 44, temp: 0, pct: 70 },
+    primary: { id: "sw", name: "Longsword", img: pic("#7a5a2a", "⚔"), ok: true, left: null, why: "" },
+    secondary: { id: "bw", name: "Longbow", img: pic("#3e6b3a", "🏹"), ok: true, left: null, why: "" },
+    pins: [
+      { id: "fb", name: "Fireball", img: pic("#b5461b", "🔥"), ok: true, left: null, why: "" },
+      { id: "ms", name: "Misty Step", img: pic("#3f6fa8", "✧"), ok: true, left: null, why: "" },
+      { id: "sw2", name: "Second Wind", img: pic("#8a7a2a", "✚"), ok: true, left: 1, why: "" },
+    ],
+    saves: [{ key: "dex", label: "DEX", mod: 2 }, { key: "str", label: "STR", mod: 6 }, { key: "con", label: "CON", mod: 5 }],
+  }
+  document.querySelector("[data-which=combat] .slot-host").outerHTML = barHtml(combat)
+  document.querySelector("[data-which=combat] .pb-cb-art").insertAdjacentHTML("beforeend", '<span class="pb-cb-mode" data-tooltip="In combat (click: out of combat)"><i class="fa-solid fa-shield-halved"></i></span>')
+
+  // Out of combat: the mockup, built from the same classes.
+  const outHtml = `<div class="pb-cb-bar" data-tooltip-class="pb-cb-tip">
+    <div class="pb-cb-main">
+      <div class="pb-cb-art" data-tooltip="Ayla Venn"><img src="${art}" alt=""><span class="pb-cb-ac pb-cb-passive" data-tooltip="Passive Perception">14</span>
+        <span class="pb-cb-mode" data-tooltip="Out of combat (click: combat)"><i class="fa-solid fa-campground"></i></span></div>
+      <div class="pb-cb-weapon-wrap">
+        <div class="pb-cb-slot pb-cb-weapon pb-cb-text" data-tooltip="Perception check"><b>+4</b><small>Perception</small></div>
+        <div class="pb-cb-spare pb-cb-text" data-tooltip="Swap: Investigation"><b>INV</b></div>
+      </div>
+      <div class="pb-cb-slot pb-cb-pin" data-tooltip="Detect Magic (ritual)"><img src="${pic("#6a4fa3", "✶")}" alt=""></div>
+      <div class="pb-cb-slot pb-cb-pin" data-tooltip="Healer's Kit"><img src="${pic("#5d7a46", "✚")}" alt=""><span class="pb-cb-count">7</span></div>
+      <div class="pb-cb-slot pb-cb-pin" data-tooltip="Thieves' Tools"><img src="${pic("#5b5b66", "🗝")}" alt=""></div>
+      <div class="pb-cb-saves">
+        <button type="button" class="pb-cb-save" data-tooltip="Stealth +5">STE</button>
+        <button type="button" class="pb-cb-save" data-tooltip="Insight +1">INS</button>
+        <button type="button" class="pb-cb-save" data-tooltip="Survival +1">SUR</button>
+      </div>
+    </div>
+    <div class="pb-cb-hprow">
+      <div class="pb-cb-hp high" data-tooltip="Hit points"><div class="pb-cb-hp-fill" style="width:70%"></div><span class="pb-cb-hp-text">31 / 44</span></div>
+      <button type="button" class="pb-cb-rest" data-tooltip="Short rest"><i class="fa-solid fa-mug-hot"></i>Short <span class="pb-cb-hd">3/5</span></button>
+      <button type="button" class="pb-cb-rest" data-tooltip="Long rest"><i class="fa-solid fa-bed"></i>Long</button>
+    </div>
+  </div>`
+  document.querySelector("[data-which=out] .slot-host").outerHTML = outHtml
+
+  // "Combat starts" demo: the out-of-combat bar flips to the combat face and back.
+  const outBar = document.querySelector("[data-which=out] .pb-cb-bar").outerHTML
+  const combatBar = document.querySelector("[data-which=combat] .pb-cb-bar").outerHTML
+  let fighting = false
+  const state = document.getElementById("state")
+  const show = () => {
+    document.querySelector("[data-which=out] .pb-cb-bar").outerHTML = fighting ? combatBar : outBar
+    document.getElementById("fight").textContent = fighting ? "Combat ends" : "Combat starts"
+    state.textContent = fighting ? "The lower bar switched to the combat face by itself." : ""
+  }
+  document.getElementById("fight").onclick = () => { fighting = !fighting; show() }
+  document.getElementById("theme").onclick = () => { document.body.classList.toggle("theme-light"); document.body.classList.toggle("theme-dark") }
+</script>
+</body>
+</html>
