@@ -2,157 +2,266 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Character Bar: out of combat (mockup)</title>
-<!-- MOCKUP (not built): the character bar's out-of-combat face, next to today's in-combat face (drawn by the
-     REAL scripts/character-bar-model.js). Same frame, same sizes, same click rules; only what sits in the boxes
-     changes. Serve the Downloads folder (launch config "campaign-page-harness") and open
-     /foundry-pendant-bridge/tests/harness/character-bar-out-of-combat.html -->
+<title>Character Bar: out of combat (mockup 2)</title>
+<!-- MOCKUP (not built), round 2: the character bar's out-of-combat face. The combat face is drawn by the REAL
+     scripts/character-bar-model.js; the page arrows on the right flip between the two faces. Strips at the top
+     pick between specimens (★ = my pick). Serve the Downloads folder (launch config "campaign-page-harness")
+     and open /foundry-pendant-bridge/tests/harness/character-bar-out-of-combat.html  (?a=1&b=1&c=3 etc.) -->
 <link rel="stylesheet" href="https://vtt.albuna.net/css/foundry2.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 <link rel="stylesheet" href="../../styles/character-bar.css">
 <style>
   body { display: block !important; overflow: auto !important; margin: 0; min-height: 100vh; background: radial-gradient(#3a4a36, #141a12); color: var(--color-light-1); font-family: var(--font-body, Signika, sans-serif); }
-  #harness { display: flex; gap: 6px; padding: 8px; align-items: center; }
-  #harness button { width: auto; padding: 0 10px; }
-  #harness .note { font-size: 12px; opacity: .8; }
-  .stage { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px 0 6px; }
+  #strips { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 14px; font-size: 13px; align-items: center; }
+  #strips .grp { display: flex; gap: 4px; align-items: center; }
+  #strips .grp > span { opacity: .75; margin-right: 2px; }
+  #strips button { width: auto; min-width: 34px; height: 26px; padding: 0 8px; }
+  #strips button.on { border-color: var(--color-warm-1); color: var(--color-warm-1); }
+  #strips .theme { margin-left: auto; }
+  .stage { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 0 10px; }
   .stage h3 { margin: 0; font-size: 13px; font-weight: 600; opacity: .8; border: none; }
-  .stage #hotbar, .stage .hotbar { position: relative; opacity: 1; margin: 0; }
-  ol.slots { list-style: none; margin: 0; padding: 0; }
-  .legend { max-width: 760px; margin: 6px auto 0; font-size: 13px; line-height: 1.45; columns: 2; column-gap: 28px; }
+  #hotbar { position: relative; opacity: 1 !important; margin: 0; }
+  #log { text-align: center; font: 12px monospace; color: #cfc; min-height: 16px; }
+  .legend { max-width: 780px; margin: 10px auto 0; font-size: 13px; line-height: 1.45; columns: 2; column-gap: 28px; }
   .legend b { color: var(--color-warm-1); }
   .legend p { margin: 0 0 6px; break-inside: avoid; }
 
-  /* ── Out-of-combat additions (mockup) ── */
-  .hotbar .pb-cb-text { display: grid; place-items: center; align-content: center; gap: 2px; text-align: center; color: var(--pb-cb-text); line-height: 1; }
-  .hotbar .pb-cb-text b { font-size: calc(var(--hotbar-size) * .42); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .hotbar .pb-cb-text small { font-size: var(--font-size-11, 11px); opacity: .8; letter-spacing: .02em; }
-  .hotbar .pb-cb-spare.pb-cb-text b { font-size: calc(var(--hotbar-size) * .17); }
-  .hotbar .pb-cb-ac.pb-cb-passive { font-size: var(--font-size-12, 12px); }
-  .hotbar .pb-cb-ac.pb-cb-passive i { position: absolute; top: -9px; font-size: 9px; opacity: .9; }
-  .hotbar .pb-cb-mode {
-    position: absolute; right: -8px; top: -8px; z-index: 2; width: 22px; height: 22px; box-sizing: border-box; display: grid; place-items: center;
-    border-radius: 6px; border: 2px solid var(--color-cool-4, #302831); background: var(--key-bg-color-full, var(--color-cool-5)); color: var(--pb-cb-text);
-    font-size: 11px; box-shadow: 0 0 4px rgba(0,0,0,.6); cursor: var(--cursor-pointer);
+  /* ── Out-of-combat face (mockup) ── */
+  #hotbar { --oc-art: calc(var(--hotbar-size) * 1.75); }
+  #hotbar .oc-tile {
+    position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 7px; padding: 0 9px 0 4px;
+    border: 2px solid transparent; border-radius: 10px; background: var(--slot-color, var(--color-cool-5-90));
+    color: var(--pb-cb-text); cursor: var(--cursor-pointer); overflow: visible;
   }
-  .hotbar .pb-cb-mode:hover { border-color: var(--color-warm-1); color: var(--color-warm-2); }
-  .hotbar .pb-cb-hprow { display: flex; gap: 4px; }
-  .hotbar .pb-cb-hprow .pb-cb-hp { flex: 1; }
-  #hotbar .pb-cb-rest {
-    box-sizing: border-box; flex: none; height: 20px; min-height: 0; margin: 0; padding: 0 7px; width: auto; cursor: var(--cursor-pointer);
+  #hotbar .oc-tile:hover { border-color: var(--color-warm-1); }
+  #hotbar .oc-tile .ic { flex: none; height: calc(100% - 8px); aspect-ratio: 1; border-radius: 7px; overflow: hidden; display: grid; place-items: center;
+    background: var(--key-bg-color-full, var(--color-cool-5)); font-size: calc(var(--hotbar-size) * .3); }
+  #hotbar .oc-tile .ic img { width: 100%; height: 100%; object-fit: cover; display: block; border: none; }
+  #hotbar .oc-tile .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.1; }
+  #hotbar .oc-tile .nm b { font-size: var(--font-size-13, 13px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hotbar .oc-tile .nm small { font-size: var(--font-size-10, 10px); opacity: .65; text-transform: uppercase; letter-spacing: .05em; }
+  #hotbar .oc-tile .md { flex: none; font-size: calc(var(--hotbar-size) * .3); font-weight: 700; font-variant-numeric: tabular-nums; }
+  #hotbar .oc-tile .pb-cb-count { border-radius: 8px 0 8px 0; }
+  #hotbar .oc-b1 .oc-tile.has-spare, #hotbar .oc-b3 .oc-tile.has-spare { padding-right: 24px; }
+  #hotbar .oc-tile .pb-cb-spare { top: -8px; right: -8px; display: grid; place-items: center; font-size: 9px; font-weight: 700; letter-spacing: .03em; color: var(--pb-cb-text); }
+
+  /* B1 ★ — 2 × 2 tiles, as tall as the art together */
+  #hotbar .oc-b1 { display: grid; grid-template-columns: repeat(2, calc(var(--hotbar-size) * 3)); grid-template-rows: repeat(2, calc((var(--oc-art) - 6px) / 2)); gap: 6px 8px; }
+  /* B2 — the combat shapes, with words on the faces */
+  #hotbar .oc-b2 { display: flex; align-items: flex-end; gap: 8px; }
+  #hotbar .oc-b2 .oc-tile { flex-direction: column; justify-content: center; gap: 2px; padding: 4px; width: var(--hotbar-size); height: var(--hotbar-size); text-align: center; }
+  #hotbar .oc-b2 .oc-tile:first-child { width: calc(var(--hotbar-size) * 1.35); height: calc(var(--hotbar-size) * 1.35); }
+  #hotbar .oc-b2 .oc-tile .ic { display: none; }
+  #hotbar .oc-b2 .oc-tile.has-img { padding: 0; }
+  #hotbar .oc-b2 .oc-tile.has-img .ic { display: grid; width: 100%; height: 100%; }
+  #hotbar .oc-b2 .oc-tile.has-img .nm, #hotbar .oc-b2 .oc-tile.has-img .md { display: none; }
+  #hotbar .oc-b2 .oc-tile .nm b { font-size: 10px; }
+  #hotbar .oc-b2 .oc-tile .nm small { display: none; }
+  #hotbar .oc-b2 .oc-tile .md { font-size: calc(var(--hotbar-size) * .28); }
+  /* B3 — one row of four wide tiles */
+  #hotbar .oc-b3 { display: flex; align-items: flex-end; gap: 8px; }
+  #hotbar .oc-b3 .oc-tile { width: calc(var(--hotbar-size) * 2.9); height: var(--hotbar-size); }
+
+  /* Small checks: C1 slim boxes with the number · C2 letters only (today) · C3 ★ one box, three flat rows */
+  #hotbar .oc-c1 { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
+  #hotbar .oc-c1 .pb-cb-save { width: calc(var(--hotbar-size) * .95); display: flex; justify-content: space-between; padding: 0 5px; align-items: center; }
+  #hotbar .oc-c3 { box-sizing: border-box; align-self: stretch; display: flex; flex-direction: column; width: calc(var(--hotbar-size) * 1.55);
+    border-radius: 10px; background: var(--slot-color, var(--color-cool-5-90)); overflow: hidden; }
+  #hotbar .oc-c3 .row { flex: 1; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; cursor: var(--cursor-pointer);
+    color: var(--pb-cb-text); font-size: var(--font-size-12, 12px); border: 2px solid transparent; }
+  #hotbar .oc-c3 .row + .row { border-top: 1px solid var(--color-cool-4, #302831); }
+  #hotbar .oc-c3 .row:hover { border-color: var(--color-warm-1); color: var(--color-warm-2); }
+  #hotbar .oc-c3 .row b { font-variant-numeric: tabular-nums; }
+
+  /* Passive Perception: A1 ★ a flat tab on the art's bottom edge · A2 a band across the art · A3 a square badge top-right */
+  #hotbar .oc-pp { position: absolute; z-index: 2; box-sizing: border-box; display: flex; align-items: center; gap: 4px; cursor: default;
+    color: var(--pb-cb-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+  #hotbar .oc-pp.a1 { left: 50%; bottom: -6px; transform: translateX(-50%); height: 20px; padding: 0 7px; border-radius: 5px;
+    background: var(--key-bg-color-full, var(--color-cool-5)); border: 2px solid var(--color-cool-4, #302831); box-shadow: 0 0 4px rgba(0,0,0,.6); font-size: 12px; }
+  #hotbar .oc-pp.a2 { left: 2px; right: 2px; bottom: 2px; justify-content: center; height: 20px; border-radius: 0 0 8px 8px;
+    background: rgba(0,0,0,.6); color: var(--color-light-1); font-size: 12px; }
+  #hotbar .oc-pp.a3 { right: -8px; top: -8px; flex-direction: column; justify-content: center; gap: 0; width: 28px; height: 30px; border-radius: 5px;
+    background: var(--key-bg-color-full, var(--color-cool-5)); border: 2px solid var(--color-cool-4, #302831); box-shadow: 0 0 4px rgba(0,0,0,.6); font-size: 12px; line-height: 1; }
+  #hotbar .oc-pp i { font-size: 10px; opacity: .8; }
+  #hotbar .oc-pp.a2 small { font-weight: 400; opacity: .8; }
+
+  /* Rests beside the health strip */
+  #hotbar .oc-hprow { display: flex; gap: 4px; }
+  #hotbar .oc-hprow .pb-cb-hp { flex: 1; }
+  #hotbar .pb-cb-rest { box-sizing: border-box; flex: none; height: 20px; min-height: 0; margin: 0; padding: 0 7px; width: auto; cursor: var(--cursor-pointer);
     border: 2px solid transparent; border-radius: 6px; background: var(--slot-color, var(--color-cool-5-90)); color: var(--pb-cb-text);
-    font-family: inherit; font-size: var(--font-size-11, 11px); font-weight: 600; line-height: 1; display: inline-flex; align-items: center; gap: 4px;
-  }
-  .hotbar .pb-cb-rest:hover { border-color: var(--color-warm-1); color: var(--color-warm-2); }
-  .hotbar .pb-cb-hd { color: var(--pb-cb-text); opacity: .8; font-weight: 400; }
+    font-family: inherit; font-size: var(--font-size-11, 11px); font-weight: 600; line-height: 1; display: inline-flex; align-items: center; gap: 4px; }
+  #hotbar .pb-cb-rest:hover { border-color: var(--color-warm-1); color: var(--color-warm-2); }
+  #hotbar .pb-cb-rest span { font-weight: 400; opacity: .8; }
+
+  /* Page arrows = the face switch while the bar is open */
+  #hotbar .oc-face { display: grid; place-items: center; width: 20px; height: 20px; font-size: 12px; color: var(--color-light-2); }
+  #hotbar #hotbar-page-controls { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: space-between; }
+
+  /* Grouped picker (mock of the DialogV2 one) */
+  dialog.oc-pick { padding: 12px; width: 330px; border: 1px solid #000; border-radius: 6px; background: #1c1b22; color: #e7e1d4; }
+  dialog.oc-pick h3 { margin: 0 0 8px; font-size: 14px; border: none; }
+  dialog.oc-pick select { width: 100%; height: 28px; }
+  dialog.oc-pick footer { display: flex; gap: 6px; margin-top: 10px; }
 </style>
 </head>
 <body class="vtt game system-dnd5e theme-dark">
-<div id="harness">
-  <button type="button" id="fight">Combat starts</button>
+<div id="strips">
+  <div class="grp" data-part="a"><span>Passive Perception</span><button data-v="1">A1 ★</button><button data-v="2">A2</button><button data-v="3">A3</button></div>
+  <div class="grp" data-part="b"><span>4 boxes</span><button data-v="1">B1 ★</button><button data-v="2">B2</button><button data-v="3">B3</button></div>
+  <div class="grp" data-part="c"><span>Small checks</span><button data-v="1">C1</button><button data-v="2">C2</button><button data-v="3">C3 ★</button></div>
+  <button type="button" class="theme" id="fight">Combat starts</button>
   <button type="button" id="theme">Light / dark</button>
-  <span class="note" id="state"></span>
 </div>
 
 <div class="stage">
-  <h3>In combat (built, v0.159.12)</h3>
-  <aside id="hotbar" class="hotbar faded-ui flexrow pb-char-open" data-which="combat"><!-- both bars use id="hotbar" so the real CSS applies -->
+  <h3 id="title">Out of combat</h3>
+  <aside id="hotbar" class="faded-ui flexrow pb-char-open">
     <button type="button" class="pb-cb-back"><span>BACK</span></button>
     <div class="slot-host"></div>
-    <div class="hotbar-controls flexrow">
-      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-caret-up"></button><button type="button" class="ui-control icon fa-solid fa-caret-down"></button></div>
-      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-lock-open"></button><button type="button" class="ui-control icon fa-solid fa-trash"></button></div>
+    <div id="hotbar-controls-right" class="hotbar-controls flexrow">
+      <div id="hotbar-page-controls" class="flexcol">
+        <button type="button" class="hotbar-page-control ui-control icon fa-solid fa-caret-up page-prev" data-face="combat" data-tooltip="Combat"></button>
+        <span class="oc-face"></span>
+        <button type="button" class="hotbar-page-control ui-control icon fa-solid fa-caret-down page-next" data-face="out" data-tooltip="Out of combat"></button>
+      </div>
+      <div class="flexcol">
+        <button type="button" class="ui-control icon fa-solid fa-lock-open"></button>
+        <button type="button" class="ui-control icon fa-solid fa-trash"></button>
+      </div>
     </div>
   </aside>
-</div>
-
-<div class="stage">
-  <h3>Out of combat (mockup)</h3>
-  <aside id="hotbar" class="hotbar faded-ui flexrow pb-char-open" data-which="out">
-    <button type="button" class="pb-cb-back"><span>BACK</span></button>
-    <div class="slot-host"></div>
-    <div class="hotbar-controls flexrow">
-      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-caret-up"></button><button type="button" class="ui-control icon fa-solid fa-caret-down"></button></div>
-      <div class="flexcol"><button type="button" class="ui-control icon fa-solid fa-lock-open"></button><button type="button" class="ui-control icon fa-solid fa-trash"></button></div>
-    </div>
-  </aside>
+  <div id="log">Left-click rolls · right-click a box to change it · the page arrows flip combat / out of combat</div>
 </div>
 
 <div class="legend">
-  <p><b>Same frame.</b> Same boxes, sizes, Back button and click rules as in combat. Left-click rolls or uses, right-click changes what's in a box, and the small box swaps.</p>
-  <p><b>Switches by itself.</b> When a fight starts with this character in the combat tracker, the bar turns into the combat bar. When the fight ends, it turns back. The small corner button on the art flips it by hand.</p>
-  <p><b>Art circle:</b> passive Perception instead of AC. Double-click still opens the sheet.</p>
-  <p><b>Big box:</b> your go-to skill check (Perception here), with a spare skill in the small box. It works like the weapon and spare.</p>
-  <p><b>3 picks:</b> a separate set for outside fights, like rituals, kits and tools. Same grey-out and charge count as in combat.</p>
-  <p><b>3 tiny buttons:</b> skill checks instead of saves (Stealth, Insight, Survival here). Right-click one to pick another skill.</p>
-  <p><b>Health row:</b> the same health strip, with Short rest and Long rest beside it. The hit dice left show on the Short rest button.</p>
+  <p><b>Any box holds anything.</b> Right-click the big box, the 3 picks or a small check to choose a skill check, a saving throw, an ability check, a spell, a feature or an item. The same goes for the combat face.</p>
+  <p><b>Page arrows flip the face.</b> While the bar is open, up is Combat and down is Out of combat. The icon between them shows which face you're on. That's the manual switch. The automatic one still flips the bar when a fight with this character starts or ends.</p>
+  <p><b>Passive Perception</b> gets its own shape: a flat tab with an eye on the art's bottom edge (A1). The AC stays the round coin in the top corner on the combat face.</p>
+  <p><b>Tiles that read like checks (B1).</b> Four wide tiles stacked 2 × 2, as tall as the art. Each shows a name and a big number, or a picture for spells and items. The small swap box stays on the first one.</p>
+  <p><b>Small checks as one box (C3).</b> Three flat rows (name and number) instead of three tiny buttons, so the numbers show without hovering.</p>
+  <p><b>Health row:</b> the same health strip, with Short rest (hit dice left) and Long rest beside it.</p>
 </div>
 
 <script>
-  const hooks = {}
-  window.Hooks = { on(n, f) { (hooks[n] ||= []).push(f) }, once() {}, callAll() {} }
+  window.Hooks = { on() {}, once() {}, callAll() {} }
   const pic = (c, g) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' fill='${c}'/><text x='20' y='27' font-size='20' text-anchor='middle' fill='rgba(255,255,255,.85)'>${g}</text></svg>`)}`
-  const art = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#6b4a8a'/><stop offset='1' stop-color='#22142e'/></linearGradient></defs><rect width='100' height='100' fill='url(#g)'/><circle cx='50' cy='40' r='18' fill='#e8c7a0'/><path d='M20 100 C24 66 76 66 80 100Z' fill='#3b5d8f'/><path d='M30 36 C32 14 68 14 70 36 C62 26 38 26 30 36Z' fill='#5a2d1b'/></svg>`)}`
-  window.PIC = pic; window.ART = art
-  if (new URLSearchParams(location.search).has("light")) document.body.classList.replace("theme-dark", "theme-light")
+  window.PIC = pic
+  window.ART = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#6b4a8a'/><stop offset='1' stop-color='#22142e'/></linearGradient></defs><rect width='100' height='100' fill='url(#g)'/><circle cx='50' cy='40' r='18' fill='#e8c7a0'/><path d='M20 100 C24 66 76 66 80 100Z' fill='#3b5d8f'/><path d='M30 36 C32 14 68 14 70 36 C62 26 38 26 30 36Z' fill='#5a2d1b'/></svg>`)}`
 </script>
 <script type="module">
   import { barHtml } from "../../scripts/character-bar-model.js"
   const pic = window.PIC, art = window.ART
-  // In combat: the real markup from the built bar.
-  const combat = {
-    id: "ayla", name: "Ayla Venn", img: art, ac: 17,
-    hp: { value: 31, max: 44, temp: 0, pct: 70 },
+  const q = new URLSearchParams(location.search)
+  const pick = { a: q.get("a") || "1", b: q.get("b") || "1", c: q.get("c") || "3" }
+  let face = "out"
+  const log = (m) => document.getElementById("log").textContent = m
+
+  // What can go in a box: one list, grouped (the real picker would read these off the actor).
+  const CHOICES = {
+    "Skill checks": [["Perception", 4, "fa-eye"], ["Investigation", 2, "fa-magnifying-glass"], ["Stealth", 5, "fa-user-ninja"], ["Insight", 1, "fa-face-meh"], ["Survival", 1, "fa-compass"], ["Athletics", 6, "fa-person-running"], ["Persuasion", 0, "fa-comments"]],
+    "Saving throws": [["DEX save", 2, "fa-shield"], ["STR save", 6, "fa-shield"], ["CON save", 5, "fa-shield"], ["WIS save", 1, "fa-shield"]],
+    "Ability checks": [["Strength", 3, "fa-hand-fist"], ["Intelligence", 2, "fa-brain"]],
+    "Spells": [["Detect Magic", null, null, pic("#6a4fa3", "✶"), "Ritual"], ["Fireball", null, null, pic("#b5461b", "🔥"), "Level 3"]],
+    "Features & items": [["Healer's Kit", null, null, pic("#5d7a46", "✚"), "Item", 7], ["Thieves' Tools", null, null, pic("#5b5b66", "🗝"), "Tool"], ["Second Wind", null, null, pic("#8a7a2a", "✚"), "Feature", 1]],
+  }
+  const find = (name) => { for (const [g, list] of Object.entries(CHOICES)) for (const c of list) if (c[0] === name) return { group: g, c } ; return null }
+  const sign = n => (n >= 0 ? "+" : "−") + Math.abs(n)
+  // Ayla's out-of-combat boxes: the big (swap) box, 3 picks, 3 small checks.
+  const boxes = { main: "Perception", spare: "Investigation", picks: ["Detect Magic", "Healer's Kit", "Athletics"], small: ["Stealth", "Insight", "Survival"] }
+
+  function tile(name, i, extra = "") {
+    const f = find(name), [n, mod, icon, img, kind, count] = f.c
+    const label = kind || f.group.replace(/s$/, "").replace("Skill check", "Skill").replace("Saving throw", "Save").replace("Ability check", "Check")
+    return `<div class="oc-tile${img ? " has-img" : ""}${extra ? " has-spare" : ""}" data-box="${i}" data-name="${n}" data-tooltip="${n}">
+      <span class="ic">${img ? `<img src="${img}" alt="">` : `<i class="fa-solid ${icon}"></i>`}</span>
+      <span class="nm"><b>${n}</b><small>${label}</small></span>${mod !== null ? `<span class="md">${sign(mod)}</span>` : ""}
+      ${count !== undefined ? `<span class="pb-cb-count">${count}</span>` : ""}${extra}</div>`
+  }
+  const abbr = n => n.slice(0, 3).toUpperCase()
+  function outHtml() {
+    const spare = `<div class="pb-cb-spare" data-box="spare" data-tooltip="Swap: ${boxes.spare}">${abbr(boxes.spare)}</div>`
+    const four = [tile(boxes.main, "main", spare), ...boxes.picks.map((p, i) => tile(p, "pick" + i))].join("")
+    const pp = pick.a === "1" ? `<span class="oc-pp a1" data-tooltip="Passive Perception"><i class="fa-solid fa-eye"></i>14</span>`
+      : pick.a === "2" ? `<span class="oc-pp a2" data-tooltip="Passive Perception"><i class="fa-solid fa-eye"></i>14 <small>passive</small></span>`
+      : `<span class="oc-pp a3" data-tooltip="Passive Perception"><i class="fa-solid fa-eye"></i>14</span>`
+    const small = boxes.small.map((s, i) => [s, find(s).c[1], i])
+    const checks = pick.c === "3"
+      ? `<div class="oc-c3">${small.map(([s, m, i]) => `<div class="row" data-box="small${i}" data-name="${s}" data-tooltip="${s}"><span>${s}</span><b>${sign(m)}</b></div>`).join("")}</div>`
+      : `<div class="pb-cb-saves ${pick.c === "1" ? "oc-c1" : ""}">${small.map(([s, m, i]) => `<button type="button" class="pb-cb-save" data-box="small${i}" data-name="${s}" data-tooltip="${s} ${sign(m)}">${pick.c === "1" ? `<span>${abbr(s)}</span><span>${sign(m)}</span>` : abbr(s)}</button>`).join("")}</div>`
+    return `<div class="pb-cb-bar" data-tooltip-class="pb-cb-tip">
+      <div class="pb-cb-main">
+        <div class="pb-cb-art" data-tooltip="Ayla Venn"><img src="${art}" alt="">${pp}</div>
+        <div class="oc-b${pick.b}">${four}</div>
+        ${checks}
+      </div>
+      <div class="oc-hprow">
+        <div class="pb-cb-hp high" data-tooltip="Hit points"><div class="pb-cb-hp-fill" style="width:70%"></div><span class="pb-cb-hp-text">31 / 44</span></div>
+        <button type="button" class="pb-cb-rest" data-tooltip="Short rest"><i class="fa-solid fa-mug-hot"></i>Short <span>3/5</span></button>
+        <button type="button" class="pb-cb-rest" data-tooltip="Long rest"><i class="fa-solid fa-bed"></i>Long</button>
+      </div>
+    </div>`
+  }
+  const combatHtml = () => barHtml({
+    id: "ayla", name: "Ayla Venn", img: art, ac: 17, hp: { value: 31, max: 44, temp: 0, pct: 70 },
     primary: { id: "sw", name: "Longsword", img: pic("#7a5a2a", "⚔"), ok: true, left: null, why: "" },
     secondary: { id: "bw", name: "Longbow", img: pic("#3e6b3a", "🏹"), ok: true, left: null, why: "" },
-    pins: [
-      { id: "fb", name: "Fireball", img: pic("#b5461b", "🔥"), ok: true, left: null, why: "" },
+    pins: [{ id: "fb", name: "Fireball", img: pic("#b5461b", "🔥"), ok: true, left: null, why: "" },
       { id: "ms", name: "Misty Step", img: pic("#3f6fa8", "✧"), ok: true, left: null, why: "" },
-      { id: "sw2", name: "Second Wind", img: pic("#8a7a2a", "✚"), ok: true, left: 1, why: "" },
-    ],
+      { id: "sw2", name: "Second Wind", img: pic("#8a7a2a", "✚"), ok: true, left: 1, why: "" }],
     saves: [{ key: "dex", label: "DEX", mod: 2 }, { key: "str", label: "STR", mod: 6 }, { key: "con", label: "CON", mod: 5 }],
-  }
-  document.querySelector("[data-which=combat] .slot-host").outerHTML = barHtml(combat)
-  document.querySelector("[data-which=combat] .pb-cb-art").insertAdjacentHTML("beforeend", '<span class="pb-cb-mode" data-tooltip="In combat (click: out of combat)"><i class="fa-solid fa-shield-halved"></i></span>')
+  })
 
-  // Out of combat: the mockup, built from the same classes.
-  const outHtml = `<div class="pb-cb-bar" data-tooltip-class="pb-cb-tip">
-    <div class="pb-cb-main">
-      <div class="pb-cb-art" data-tooltip="Ayla Venn"><img src="${art}" alt=""><span class="pb-cb-ac pb-cb-passive" data-tooltip="Passive Perception">14</span>
-        <span class="pb-cb-mode" data-tooltip="Out of combat (click: combat)"><i class="fa-solid fa-campground"></i></span></div>
-      <div class="pb-cb-weapon-wrap">
-        <div class="pb-cb-slot pb-cb-weapon pb-cb-text" data-tooltip="Perception check"><b>+4</b><small>Perception</small></div>
-        <div class="pb-cb-spare pb-cb-text" data-tooltip="Swap: Investigation"><b>INV</b></div>
-      </div>
-      <div class="pb-cb-slot pb-cb-pin" data-tooltip="Detect Magic (ritual)"><img src="${pic("#6a4fa3", "✶")}" alt=""></div>
-      <div class="pb-cb-slot pb-cb-pin" data-tooltip="Healer's Kit"><img src="${pic("#5d7a46", "✚")}" alt=""><span class="pb-cb-count">7</span></div>
-      <div class="pb-cb-slot pb-cb-pin" data-tooltip="Thieves' Tools"><img src="${pic("#5b5b66", "🗝")}" alt=""></div>
-      <div class="pb-cb-saves">
-        <button type="button" class="pb-cb-save" data-tooltip="Stealth +5">STE</button>
-        <button type="button" class="pb-cb-save" data-tooltip="Insight +1">INS</button>
-        <button type="button" class="pb-cb-save" data-tooltip="Survival +1">SUR</button>
-      </div>
-    </div>
-    <div class="pb-cb-hprow">
-      <div class="pb-cb-hp high" data-tooltip="Hit points"><div class="pb-cb-hp-fill" style="width:70%"></div><span class="pb-cb-hp-text">31 / 44</span></div>
-      <button type="button" class="pb-cb-rest" data-tooltip="Short rest"><i class="fa-solid fa-mug-hot"></i>Short <span class="pb-cb-hd">3/5</span></button>
-      <button type="button" class="pb-cb-rest" data-tooltip="Long rest"><i class="fa-solid fa-bed"></i>Long</button>
-    </div>
-  </div>`
-  document.querySelector("[data-which=out] .slot-host").outerHTML = outHtml
-
-  // "Combat starts" demo: the out-of-combat bar flips to the combat face and back.
-  const outBar = document.querySelector("[data-which=out] .pb-cb-bar").outerHTML
-  const combatBar = document.querySelector("[data-which=combat] .pb-cb-bar").outerHTML
-  let fighting = false
-  const state = document.getElementById("state")
-  const show = () => {
-    document.querySelector("[data-which=out] .pb-cb-bar").outerHTML = fighting ? combatBar : outBar
-    document.getElementById("fight").textContent = fighting ? "Combat ends" : "Combat starts"
-    state.textContent = fighting ? "The lower bar switched to the combat face by itself." : ""
+  function render() {
+    const host = document.querySelector("#hotbar .pb-cb-bar, #hotbar .slot-host")
+    host.outerHTML = face === "out" ? outHtml() : combatHtml()
+    document.querySelector(".oc-face").innerHTML = `<i class="fa-solid ${face === "out" ? "fa-campground" : "fa-shield-halved"}" data-tooltip="${face === "out" ? "Out of combat" : "Combat"}"></i>`
+    document.getElementById("title").textContent = face === "out" ? "Out of combat" : "Combat"
+    document.getElementById("fight").textContent = face === "out" ? "Combat starts" : "Combat ends"
+    for (const g of document.querySelectorAll("#strips .grp")) for (const b of g.querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === pick[g.dataset.part])
   }
-  document.getElementById("fight").onclick = () => { fighting = !fighting; show() }
+
+  // Strips
+  for (const g of document.querySelectorAll("#strips .grp")) g.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return
+    pick[g.dataset.part] = b.dataset.v; face = "out"; render()
+  })
+  // Page arrows: the manual switch
+  document.querySelector("#hotbar-page-controls").addEventListener("click", e => {
+    const b = e.target.closest("[data-face]"); if (!b) return
+    face = b.dataset.face; render(); log(`Page arrow: ${face === "out" ? "Out of combat" : "Combat"} (held until the next fight starts or ends)`)
+  })
+  document.getElementById("fight").onclick = () => { face = face === "out" ? "combat" : "out"; render(); log(face === "combat" ? "A fight started with Ayla in it: the bar flipped to Combat by itself." : "The fight ended: back to Out of combat.") }
   document.getElementById("theme").onclick = () => { document.body.classList.toggle("theme-light"); document.body.classList.toggle("theme-dark") }
+
+  // Boxes: left = roll / use, right = the grouped picker
+  const hb = document.getElementById("hotbar")
+  hb.addEventListener("click", e => {
+    const t = e.target.closest("[data-box], .pb-cb-slot, .pb-cb-save"); if (!t) return
+    if (t.dataset.box === "spare") { [boxes.main, boxes.spare] = [boxes.spare, boxes.main]; render(); return log(`Swapped: ${boxes.main} is in the big box`) }
+    log(`Roll / use: ${t.dataset.name || t.dataset.tooltip}`)
+  })
+  hb.addEventListener("contextmenu", e => {
+    const t = e.target.closest("[data-box]"); if (!t || face !== "out") return
+    e.preventDefault()
+    const key = t.dataset.box
+    const cur = key === "main" ? boxes.main : key === "spare" ? boxes.spare : key.startsWith("pick") ? boxes.picks[+key.slice(4)] : boxes.small[+key.slice(5)]
+    const d = document.createElement("dialog"); d.className = "oc-pick"
+    d.innerHTML = `<form method="dialog"><h3>Ayla Venn: ${key === "main" ? "Big box" : key === "spare" ? "Spare" : key.startsWith("pick") ? `Box ${+key.slice(4) + 1}` : "Small check"}</h3>
+      <select>${Object.entries(CHOICES).map(([g, list]) => `<optgroup label="${g}">${list.map(c => `<option${c[0] === cur ? " selected" : ""}>${c[0]}</option>`).join("")}</optgroup>`).join("")}</select>
+      <footer><button value="set">Set</button><button value="">Cancel</button></footer></form>`
+    document.body.append(d); d.showModal()
+    d.addEventListener("close", () => {
+      if (d.returnValue === "set") {
+        const v = d.querySelector("select").value
+        if (key === "main") boxes.main = v; else if (key === "spare") boxes.spare = v
+        else if (key.startsWith("pick")) boxes.picks[+key.slice(4)] = v; else boxes.small[+key.slice(5)] = v
+        render(); log(`Set: ${v}`)
+      }
+      d.remove()
+    })
+  })
+  render()
 </script>
 </body>
 </html>
