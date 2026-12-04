@@ -1,0 +1,23 @@
+/* Main menu (scripts/main-menu.js). The menu covers the screen like a background picture
+   (16:9, cropped to fit); Foundry's interface is hidden except the hotbar. */
+
+#pb-main-menu { position: fixed; inset: 0; overflow: hidden; background: var(--pbm-bg, #0b0c0e); pointer-events: auto; }
+#pb-main-menu .pbm-stage { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: max(100vw, calc(100vh * 16 / 9));
+  aspect-ratio: 16 / 9; container-type: size; overflow: hidden; }
+#pb-main-menu .pbm-layer { position: absolute; transform-origin: 50% 50%; pointer-events: none; }
+#pb-main-menu .pbm-enter, #pb-main-menu .pbm-move { transform-origin: 50% 50%; }
+#pb-main-menu .pbm-layer img, #pb-main-menu .pbm-layer video { display: block; width: 100%; height: auto; user-select: none; }
+
+#pb-main-menu .pbm-buttons { position: absolute; display: flex; flex-direction: column; translate: -50% -50%; }
+#pb-main-menu .pbm-buttons.pbm-left { translate: 0 -50%; align-items: flex-start; }
+#pb-main-menu .pbm-buttons.pbm-center { align-items: center; }
+#pb-main-menu .pbm-buttons.pbm-right { translate: -100% -50%; align-items: flex-end; }
+#pb-main-menu .pbm-button { all: unset; cursor: pointer; font: inherit; font-size: var(--pbm-size, 4cqh); line-height: 1.1; color: var(--pbm-color, #f2f2f2);
+  white-space: nowrap; transition: color .25s ease, transform .25s ease; }
+#pb-main-menu .pbm-shadow .pbm-button { text-shadow: 0 0 .5em rgba(0, 0, 0, .55), 0 .06em .12em rgba(0, 0, 0, .6); }
+#pb-main-menu .pbm-button:hover, #pb-main-menu .pbm-button:focus-visible { color: var(--pbm-hover, #fff); transform: scale(1.04); }
+
+/* everything of Foundry's hidden but the hotbar */
+body.pb-menu-on #interface { visibility: hidden; }
+body.pb-menu-on #hotbar { visibility: visible; opacity: var(--pbm-idle, .1); transition: opacity var(--pbm-fade, 2s) ease; }
+body.pb-menu-on #hotbar:hover, body.pb-menu-on #hotbar:focus-within { opacity: 1; transition-duration: .2s; }

@@ -14,8 +14,9 @@
 //     "Up next", which the GM can skip to). A player's waits for the GM's OK (the
 //     GM's panel lists it with what they chose) unless the GM ticks "go straight in".
 //
-// The music itself plays in RealmScreen (out through Discord); this is only a
-// remote. RealmScreen decides everything (music/foundryMusic.mjs there).
+// The music itself plays in RealmScreen (out through Discord, and straight to
+// each browser that listens — scripts/music-listen.js; the "Hear it here" row
+// at the top); the rest of the panel is a remote. RealmScreen decides everything (music/foundryMusic.mjs there).
 //
 //   RealmScreen `music.state` { state } → the linked window → socket { t: "music.state" } → every client
 //   a click → `music.do` (linked window: straight to RealmScreen; else socket { t: "music.do" } → linked window)
@@ -26,6 +27,7 @@
 // ──────────────────────────────────────────────────────────────
 
 import { realmLive, linkedHere } from "./live.js"
+import { listenHtml, listenState, onListenChange, onListenSocket, setListening, setListenVol } from "./music-listen.js"
 
 const MOD = "pendant-bridge"
 const CHANNEL = `module.${MOD}`
@@ -48,7 +50,7 @@ const newAid = () => `${game.user?.id || "u"}-${Date.now().toString(36)}-${Math.
 const linkLabel = (url) => { try { const u = new URL(url); return u.hostname.replace(/^www\./, "") + (u.pathname.length > 1 ? u.pathname.slice(0, 18) + (u.pathname.length > 18 ? "…" : "") : "") } catch { return String(url || "") } }
 
 const HOW_LABEL = { swap: "Swap", queue: "Queue" }
-export function panelHtml(s, { gm = false, me = null } = {}) {
+export function panelHtml(s, { gm = false, me = null, listen = null } = {}) {
   const tracks = Array.isArray(s?.tracks) ? s.tracks : []
   const allReqs = Array.isArray(s?.requests) ? s.requests : []
   const queue = Array.isArray(s?.queue) ? s.queue : []
@@ -110,7 +112,7 @@ export function panelHtml(s, { gm = false, me = null } = {}) {
 
   return `<header class="pb-music-head"><h3><i class="fa-solid fa-music" inert></i> RealmScreen music</h3>` +
     `<button type="button" class="icon fa-solid fa-list" data-pbm="foundry" data-tooltip="Foundry’s playlists" aria-label="Show Foundry’s playlists"></button></header>` +
-    list + upNext + add + reqs
+    (listen ? listenHtml(listen, esc) : "") + list + upNext + add + reqs
 }
 
 // ── talking to RealmScreen ────────────────────────────────────
@@ -149,7 +151,7 @@ function forward(msg, userId) {
 // ── placing ───────────────────────────────────────────────────
 function onClick(ev) {
   const b = ev.target.closest?.("[data-pbm]")
-  if (!b || b.dataset.pbm === "vol" || b.dataset.pbm === "auto") return
+  if (!b || ["vol", "auto", "listen", "lvol"].includes(b.dataset.pbm)) return
   ev.preventDefault()
   const id = b.closest("[data-id]")?.dataset.id
   const req = b.closest("[data-req]")?.dataset.req
@@ -174,6 +176,7 @@ function sendVol(r) {
 }
 function onInput(ev) {
   const r = ev.target
+  if (r?.dataset?.pbm === "lvol") { r.closest(".pb-music-listen")?.style.setProperty("--pct", `${r.value}%`); setListenVol(Number(r.value) / 100); return }
   if (r?.dataset?.pbm !== "vol") return
   const tr = r.closest(".pb-music-track")
   const pct = tr?.querySelector(".pb-music-pct")
@@ -185,7 +188,9 @@ function onInput(ev) {
 }
 function onChange(ev) {
   const r = ev.target
-  if (r?.dataset?.pbm === "vol") { clearTimeout(volT); volLast = Date.now(); sendVol(r) } else if (r?.dataset?.pbm === "auto") send("auto", { on: !!r.checked })
+  if (r?.dataset?.pbm === "listen") setListening(!!r.checked)
+  else if (r?.dataset?.pbm === "lvol") setListenVol(Number(r.value) / 100)
+  else if (r?.dataset?.pbm === "vol") { clearTimeout(volT); volLast = Date.now(); sendVol(r) } else if (r?.dataset?.pbm === "auto") send("auto", { on: !!r.checked })
 }
 function onSubmit(ev) {
   const f = ev.target.closest?.(".pb-music-add")
@@ -205,7 +210,7 @@ let dragging = false
 const busy = (box) => {
   const a = document.activeElement
   if (!box.contains(a)) return false
-  return a?.dataset?.pbm === "vol" ? dragging : (a?.type === "url" && !!a.value)
+  return a?.dataset?.pbm === "vol" || a?.dataset?.pbm === "lvol" ? dragging : (a?.type === "url" && !!a.value)
 }
 
 function place(root) {
@@ -237,10 +242,10 @@ function place(root) {
     box.addEventListener("input", onInput)
     box.addEventListener("change", onChange)
     box.addEventListener("submit", onSubmit)
-    box.addEventListener("pointerdown", (e) => { if (e.target?.dataset?.pbm === "vol") dragging = true })
+    box.addEventListener("pointerdown", (e) => { if (e.target?.dataset?.pbm === "vol" || e.target?.dataset?.pbm === "lvol") dragging = true })
     root.prepend(box)
   } else if (busy(box)) return
-  box.innerHTML = panelHtml(state, { gm: !!game.user?.isGM, me: game.user?.id || null })
+  box.innerHTML = panelHtml(state, { gm: !!game.user?.isGM, me: game.user?.id || null, listen: listenState() })
 }
 
 const roots = () => document.querySelectorAll("#playlists, #playlists-popout .window-content, .playlists-sidebar")
@@ -279,12 +284,14 @@ export async function musicNote({ text, to, reqId } = {}) {
 // ── socket (every client) ─────────────────────────────────────
 export function onMusicSocket(m, senderId) {
   if (!m || typeof m.t !== "string" || !m.t.startsWith("music.")) return false
+  if (m.t === "music.rtc") return onListenSocket(m)
   if (m.t === "music.state") { state = m.state && typeof m.state === "object" ? m.state : null; redraw(); return true }
   if (m.t === "music.ask" && linkedHere() && state) { emit({ t: "music.state", state }); return true }
   if (m.t === "music.do" && linkedHere()) return forward(m.msg, senderId || m.user || m.msg?.user)
   return false
 }
 
+onListenChange(() => redraw())
 Hooks.once("ready", () => {
   window.addEventListener("pointerup", () => { if (dragging) { dragging = false; setTimeout(redraw, 0) } })
   try { game.socket?.on(CHANNEL, (m, senderId) => onMusicSocket(m, typeof senderId === "string" ? senderId : null)) } catch { /* no socket */ }

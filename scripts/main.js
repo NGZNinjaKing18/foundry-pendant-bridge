@@ -35,6 +35,7 @@ import { isMount } from "./mount.js"   // our own Mount / Vehicle actor type (pe
 import { setTripSender, tripAnswer } from "./trips.js"
 import { setProfilesSender, profilesAnswer } from "./profiles.js"   // GM sidebar tab: RealmScreen's Character Profiles, live
 import { setMusicSender, setMusicState, musicNote } from "./music-panel.js"   // RealmScreen music in the Playlists tab
+import { setListenSender, musicRtcDown } from "./music-listen.js"   // …and heard here (direct WebRTC link)
 import { timelineStatus, applyFromRealm, broadcastFromRealm, isTimelineWriter } from "./timeline.js"
 import { setMapBuilders, mapViewsState, mapViewsSet, mapSend, mapViewsEdit, mapRemove, mapReveal } from "./mapviews.js"
 import {} from "./realm-layer.js"   // draws the sent World Map itself (records in flags.realm)
@@ -53,6 +54,7 @@ import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver 
 import {} from "./ration-guard.js"   // a D&D Beyond re-import never changes rations
 import { setBestMomentSender, bestMomentGrant, bestMomentClear } from "./best-moment.js"   // Best Moment winner: gold glow + advantage on the first d20
 import { setSessionOverSender, setSessionOver, sessionOverAnswer } from "./session-over.js"   // Session Over window (GM + read-only players)
+import { setMainMenu, showMainMenu, closeMainMenu } from "./main-menu.js"   // the screen after logging in (world setting mainMenu); RealmScreen builds it
 
 const MOD = "pendant-bridge"
 const FS_LEDGER = "fileSortLedger"
@@ -651,6 +653,7 @@ setPartySender((m) => bridge.send(m))
 setTripSender((m) => bridge.send(m))
 setProfilesSender((m) => bridge.send(m))
 setMusicSender((m) => bridge.send(m))
+setListenSender((m) => bridge.send(m))
 setItemCaptureSender((m) => bridge.send(m))
 setBestMomentSender((m) => bridge.send(m))
 setSessionOverSender((m) => bridge.send(m))
@@ -3893,6 +3896,14 @@ async function handleCommand(msg) {
     // Town cards (scripts/town-cards.js): the GM's switch and what is here; one card; the list to keep.
     case "cards.state":
       return bridge.reply(msg.reqId, { type: "cards.state", ok: true, ...cardsState(msg) })
+    // Main menus (scripts/main-menu.js): RealmScreen sends them all; "preview" shows one on the GM's screen.
+    case "mainmenu.set":
+      return bridge.reply(msg.reqId, { type: "mainmenu.set", ...(await setMainMenu(msg)) })
+    case "mainmenu.show":
+      return bridge.reply(msg.reqId, { type: "mainmenu.show", ok: showMainMenu(msg.id || null) })
+    case "mainmenu.close":
+      closeMainMenu()
+      return bridge.reply(msg.reqId, { type: "mainmenu.close", ok: true })
     case "cards.set":
       return bridge.reply(msg.reqId, { type: "cards.set", ...(await cardsSet(msg)) })
     case "cards.put":
@@ -3910,6 +3921,10 @@ async function handleCommand(msg) {
       return bridge.reply(msg.reqId, { type: "music.state", ...setMusicState(msg.state || null) })
     case "music.note":
       return bridge.reply(msg.reqId, { type: "music.note", ...(await musicNote(msg)) })
+    // { kind: offer|nope, peer, sdp?, why?, mid } — set-up for one listener's audio link (scripts/music-listen.js); no reply
+    case "music.rtc":
+      musicRtcDown(msg)
+      return
     case "clock.get": {
       return bridge.reply(msg.reqId, { type: "clock.get", clock: currentClock() })
     }
