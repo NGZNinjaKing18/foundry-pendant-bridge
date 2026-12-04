@@ -121,3 +121,82 @@
 
 /* Small tooltips for the bar (Foundry's #tooltip takes data-tooltip-class). */
 #tooltip.pb-cb-tip { padding: 2px 6px; font-size: var(--font-size-11, .6875rem); line-height: 1.3; max-width: 200px; }
+
+/* ── Words on a square box (a skill / save / check in the combat face's boxes) ── */
+#hotbar .pb-cb-text { position: absolute; inset: 0; display: grid; place-content: center; gap: 2px; padding: 2px; text-align: center; line-height: 1; color: var(--pb-cb-text); pointer-events: none; }
+#hotbar .pb-cb-text b { font-size: calc(var(--hotbar-size) * .34); font-weight: 600; font-variant-numeric: tabular-nums; }
+#hotbar .pb-cb-weapon .pb-cb-text b { font-size: calc(var(--hotbar-size) * .44); }
+#hotbar .pb-cb-text small { max-width: calc(var(--hotbar-size) * 1.25); font-size: var(--font-size-10, .625rem); opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hotbar .pb-cb-pin .pb-cb-text small { max-width: calc(var(--hotbar-size) - 8px); }
+#hotbar .pb-cb-spare-text { display: grid; place-items: center; font-size: 9px; font-weight: 700; letter-spacing: .03em; color: var(--pb-cb-text); }
+
+/* ── Out of combat: passive Perception tab on the art's bottom edge (the AC is a round coin up top) ── */
+#hotbar .pb-cb-pp {
+  position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); z-index: 2; box-sizing: border-box;
+  display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 5px; cursor: default;
+  background: var(--key-bg-color-full, var(--color-cool-5)); border: 2px solid var(--color-cool-4, #302831); box-shadow: 0 0 4px rgba(0, 0, 0, .6);
+  color: var(--pb-cb-text); font-size: var(--font-size-12, .75rem); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+#hotbar .pb-cb-pp i { font-size: 10px; opacity: .8; }
+
+/* ── Out of combat: four wide tiles, 2 × 2, as tall as the art ── */
+#hotbar .pb-cb-out { --pb-cb-art: calc(var(--hotbar-size) * 1.75); }
+#hotbar .pb-cb-tiles {
+  display: grid; gap: 6px 8px;
+  grid-template-columns: repeat(2, calc(var(--hotbar-size) * 3));
+  grid-template-rows: repeat(2, calc((var(--pb-cb-art) - 6px) / 2));
+}
+#hotbar .pb-cb-tile {
+  position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 7px; padding: 0 9px 0 4px; min-width: 0;
+  border: 2px solid transparent; border-radius: 10px; background: var(--slot-color, var(--color-cool-5-90));
+  color: var(--pb-cb-text); cursor: var(--cursor-pointer);
+}
+#hotbar .pb-cb-tile.has-spare { padding-right: 24px; }
+#hotbar .pb-cb-tile:hover { border-color: var(--color-warm-1); }
+#hotbar .pb-cb-tile.drop-target { background: var(--color-cool-4); border-color: var(--color-warm-2); }
+#hotbar .pb-cb-ic {
+  flex: none; height: calc(100% - 8px); aspect-ratio: 1; border-radius: 7px; overflow: hidden; display: grid; place-items: center;
+  background: var(--key-bg-color-full, var(--color-cool-5)); font-size: calc(var(--hotbar-size) * .3);
+}
+#hotbar .pb-cb-ic img { display: block; width: 100%; height: 100%; object-fit: cover; border: none; pointer-events: none; }
+#hotbar .pb-cb-tile.unavailable .pb-cb-ic img { filter: grayscale(1) brightness(.75); opacity: .55; }
+#hotbar .pb-cb-tile.empty .pb-cb-ic { background: none; }
+#hotbar .pb-cb-tile.empty .pb-cb-nm b { font-weight: 400; opacity: .45; }
+#hotbar .pb-cb-nm { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.1; }
+#hotbar .pb-cb-nm b { font-size: var(--font-size-13, .8125rem); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hotbar .pb-cb-nm small { font-size: var(--font-size-10, .625rem); opacity: .65; text-transform: uppercase; letter-spacing: .05em; }
+#hotbar .pb-cb-md { flex: none; font-size: calc(var(--hotbar-size) * .3); font-weight: 700; font-variant-numeric: tabular-nums; }
+#hotbar .pb-cb-tile .pb-cb-spare { top: -8px; right: -8px; }
+
+/* ── Out of combat: the small checks as one box of flat rows ── */
+#hotbar .pb-cb-rows {
+  box-sizing: border-box; align-self: stretch; flex: none; display: flex; flex-direction: column; width: calc(var(--hotbar-size) * 1.55);
+  border-radius: 10px; background: var(--slot-color, var(--color-cool-5-90)); overflow: hidden;
+}
+#hotbar .pb-cb-row {
+  flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px; min-height: 0; cursor: var(--cursor-pointer);
+  color: var(--pb-cb-text); font-size: var(--font-size-12, .75rem); border: 2px solid transparent;
+}
+#hotbar .pb-cb-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hotbar .pb-cb-row + .pb-cb-row { border-top: 1px solid var(--color-cool-4, #302831); }
+#hotbar .pb-cb-row:hover, #hotbar .pb-cb-row:focus-visible { border-color: var(--color-warm-1); color: var(--color-warm-2); outline: none; }
+#hotbar .pb-cb-row b { font-variant-numeric: tabular-nums; }
+#hotbar .pb-cb-row.empty span { opacity: .4; margin: 0 auto; }
+
+/* ── Out of combat: health + rests ── */
+#hotbar .pb-cb-hprow { display: flex; gap: 4px; }
+#hotbar .pb-cb-hprow .pb-cb-hp { flex: 1; }
+#hotbar .pb-cb-bar .pb-cb-rest {
+  box-sizing: border-box; flex: none; width: auto; height: 20px; min-height: 0; margin: 0; padding: 0 7px; cursor: var(--cursor-pointer);
+  display: inline-flex; align-items: center; gap: 4px; border: 2px solid transparent; border-radius: 6px;
+  background: var(--slot-color, var(--color-cool-5-90)); color: var(--pb-cb-text);
+  font-family: inherit; font-size: var(--font-size-11, .6875rem); font-weight: 600; line-height: 1;
+}
+#hotbar .pb-cb-bar .pb-cb-rest:hover { border-color: var(--color-warm-1); color: var(--color-warm-2); }
+#hotbar .pb-cb-rest span { font-weight: 400; opacity: .8; }
+
+/* ── Page arrows = the face switch while the bar is open ── */
+#hotbar.pb-char-open .hotbar-page-number { display: none; }
+#hotbar .pb-cb-face { position: absolute; top: 50%; left: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; display: grid; place-items: center; font-size: 11px; color: var(--color-light-2); }
+#hotbar:not(.pb-char-open) .pb-cb-face { display: none; }
+#hotbar.pb-char-open .hotbar-page-control.pb-cb-here { opacity: .45; }

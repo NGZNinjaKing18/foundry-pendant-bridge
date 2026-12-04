@@ -61,38 +61,110 @@ export function status(item, actor) {
 }
 export const available = (item, actor) => status(item, actor).ok
 
-/** The saved bar choices for an actor: { primary, secondary, pins:[id|null ×3] } (item ids). */
-export function savedBar(actor) {
-  const f = actor?.getFlag?.(MOD, "charBar") || {}
-  const pins = Array.from({ length: PIN_COUNT }, (_, i) => f.pins?.[i] || null)
-  return { primary: f.primary || null, secondary: f.secondary || null, pins }
+// ── What a box can hold ──────────────────────────────────────────────────────
+// A box holds a "ref": "item:<id>" (or a bare item id, as v0.159.11–12 saved them), "skill:<key>",
+// "save:<ability>" or "check:<ability>". Keys are dnd5e's (checked against 6.0.5).
+export const SKILLS = {
+  acr: ["Acrobatics", "fa-person-falling"], ani: ["Animal Handling", "fa-paw"], arc: ["Arcana", "fa-wand-sparkles"],
+  ath: ["Athletics", "fa-person-running"], dec: ["Deception", "fa-masks-theater"], his: ["History", "fa-landmark"],
+  ins: ["Insight", "fa-face-meh"], itm: ["Intimidation", "fa-face-angry"], inv: ["Investigation", "fa-magnifying-glass"],
+  med: ["Medicine", "fa-kit-medical"], nat: ["Nature", "fa-leaf"], prc: ["Perception", "fa-eye"],
+  prf: ["Performance", "fa-music"], per: ["Persuasion", "fa-comments"], rel: ["Religion", "fa-hands-praying"],
+  slt: ["Sleight of Hand", "fa-hand-sparkles"], ste: ["Stealth", "fa-user-ninja"], sur: ["Survival", "fa-compass"],
+}
+export const ABILITIES = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" }
+const SHORT = { acr: "ACR", ani: "ANI", arc: "ARC", ath: "ATH", dec: "DEC", his: "HIS", ins: "INS", itm: "ITM", inv: "INV", med: "MED",
+  nat: "NAT", prc: "PRC", prf: "PRF", per: "PER", rel: "REL", slt: "SLT", ste: "STE", sur: "SUR" }
+
+/** "skill:prc" → { t: "skill", k: "prc" }; a bare id → an item. null = empty. */
+export function parseRef(ref) {
+  if (!ref || typeof ref !== "string") return null
+  const i = ref.indexOf(":")
+  if (i < 0) return { t: "item", k: ref }
+  const t = ref.slice(0, i), k = ref.slice(i + 1)
+  if (t === "item" && k) return { t, k }
+  if (t === "skill" && SKILLS[k]) return { t, k }
+  if ((t === "save" || t === "check") && ABILITIES[k]) return { t, k }
+  return null
 }
 
-const itemById = (actor, id) => (id ? actor?.items?.get?.(id) ?? null : null)
-function slot(item, actor) {
-  if (!item) return null
-  const s = status(item, actor)
-  return { id: item.id, name: item.name, img: item.img || "icons/svg/item-bag.svg", ...s }
+/** A ref read off the actor: what the box shows. null = empty (or the item is gone). */
+export function resolve(ref, actor) {
+  const r = parseRef(ref)
+  if (!r) return null
+  const ab = actor?.system?.abilities?.[r.k] || {}
+  if (r.t === "item") {
+    const item = actor?.items?.get?.(r.k)
+    if (!item) return null
+    return { ref, t: "item", id: item.id, name: item.name, img: item.img || "icons/svg/item-bag.svg",
+      kind: item.type === "spell" ? (num(item.system?.level) ? `Level ${item.system.level}` : "Cantrip") : item.type === "weapon" ? "Weapon" : "Item",
+      abbr: item.name.slice(0, 3).toUpperCase(), mod: null, ...status(item, actor) }
+  }
+  const base = { ref, t: r.t, key: r.k, ok: true, left: null, why: "" }
+  if (r.t === "skill") {
+    const sk = actor?.system?.skills?.[r.k] || {}
+    return { ...base, name: SKILLS[r.k][0], icon: SKILLS[r.k][1], kind: "Skill", abbr: SHORT[r.k], mod: num(sk.total ?? sk.mod) }
+  }
+  if (r.t === "save") {
+    const mod = ab.save?.value ?? (typeof ab.save === "number" ? ab.save : ab.mod)
+    return { ...base, name: `${r.k.toUpperCase()} save`, icon: "fa-shield-halved", kind: "Save", abbr: r.k.toUpperCase(), label: r.k.toUpperCase(), mod: num(mod) }
+  }
+  return { ...base, name: ABILITIES[r.k], icon: "fa-dice-d20", kind: "Check", abbr: r.k.toUpperCase(), mod: num(ab.mod) }
 }
 
-/** Everything the bar draws. */
-export function barView(actor) {
+/** Is this actor in a running fight? (combats = game.combats.contents) */
+export function inFight(actorId, combats = []) {
+  return combats.some(c => c.started && [...(c.combatants ?? [])].some(cb => cb.actorId === actorId || cb.actor?.id === actorId))
+}
+
+// ── What's saved (on the actor) ──────────────────────────────────────────────
+/** Each face keeps its own boxes: { primary, secondary, pins: [×3], small: [×3] } of refs. */
+export const FACES = {
+  combat: { flag: "charBar", primary: null, secondary: null, pins: [null, null, null], small: ["save:dex", "save:str", "save:con"] },
+  out: { flag: "charBarOut", primary: "skill:prc", secondary: "skill:inv", pins: [null, null, null], small: ["skill:ste", "skill:ins", "skill:sur"] },
+}
+export function savedBar(actor, face = "combat") {
+  const d = FACES[face] || FACES.combat
+  const f = actor?.getFlag?.(MOD, d.flag) || {}
+  const has = (k) => Object.prototype.hasOwnProperty.call(f, k)
+  const list = (k) => Array.from({ length: PIN_COUNT }, (_, i) => (Array.isArray(f[k]) && i < f[k].length ? f[k][i] : d[k][i]) || null)
+  return { primary: has("primary") ? f.primary || null : d.primary, secondary: has("secondary") ? f.secondary || null : d.secondary,
+    pins: list("pins"), small: list("small") }
+}
+
+function vitals(actor) {
   const hp = actor?.system?.attributes?.hp || {}
   const max = hp.effectiveMax !== undefined ? num(hp.effectiveMax) : num(hp.max) + num(hp.tempmax)
   const value = num(hp.value), temp = num(hp.temp)
-  const saved = savedBar(actor)
+  return { id: actor?.id, name: actor?.name || "", img: actor?.img || "icons/svg/mystery-man.svg",
+    hp: { value, max, temp, pct: max > 0 ? Math.max(0, Math.min(100, Math.round(value / max * 100))) : 0 } }
+}
+
+/** Everything the combat face draws. */
+export function barView(actor) {
+  const saved = savedBar(actor, "combat")
+  const small = saved.small.map(r => resolve(r, actor))
   return {
-    id: actor?.id, name: actor?.name || "", img: actor?.img || "icons/svg/mystery-man.svg",
+    ...vitals(actor), face: "combat",
     ac: actor?.system?.attributes?.ac?.value ?? "-",
-    hp: { value, max, temp, pct: max > 0 ? Math.max(0, Math.min(100, Math.round(value / max * 100))) : 0 },
-    primary: slot(itemById(actor, saved.primary), actor),
-    secondary: slot(itemById(actor, saved.secondary), actor),
-    pins: saved.pins.map(id => slot(itemById(actor, id), actor)),
-    saves: SAVES.map(s => {
-      const a = actor?.system?.abilities?.[s.key] || {}
-      const mod = a.save?.value ?? (typeof a.save === "number" ? a.save : a.mod) ?? 0
-      return { ...s, mod: num(mod) }
-    }),
+    primary: resolve(saved.primary, actor), secondary: resolve(saved.secondary, actor),
+    pins: saved.pins.map(r => resolve(r, actor)),
+    small,
+    saves: small.map(e => e ? { key: e.key, label: e.abbr, mod: e.mod } : null),   // older name, kept for callers
+  }
+}
+
+/** Everything the out-of-combat face draws. */
+export function outView(actor) {
+  const saved = savedBar(actor, "out")
+  const hd = actor?.system?.attributes?.hd || {}
+  return {
+    ...vitals(actor), face: "out",
+    passive: actor?.system?.skills?.prc?.passive ?? "-",
+    hd: hd.max ? { value: num(hd.value), max: num(hd.max) } : null,
+    primary: resolve(saved.primary, actor), secondary: resolve(saved.secondary, actor),
+    pins: saved.pins.map(r => resolve(r, actor)),
+    small: saved.small.map(r => resolve(r, actor)),
   }
 }
 
@@ -109,27 +181,59 @@ export function parseHp(text, current, max) {
 /** Health bar colour band, like the token bar: high / mid / low. */
 export const hpBand = (pct) => (pct > 50 ? "high" : pct > 25 ? "mid" : "low")
 
-const tip = (s, empty) => s ? `${s.name}${s.why ? ` (${s.why})` : ""}` : empty
-const cls = (s) => s ? (s.ok ? "" : " unavailable") : " empty"
-const face = (s) => s ? `<img src="${esc(s.img)}" alt="" draggable="false">${s.left !== null && s.left !== undefined ? `<span class="pb-cb-count">${s.left}</span>` : ""}` : ""
+// ── Markup ───────────────────────────────────────────────────────────────────
+const tip = (e, empty) => e ? `${e.name}${e.mod !== null && e.mod !== undefined ? ` ${signed(e.mod)}` : ""}${e.why ? ` (${e.why})` : ""}` : empty
+const cls = (e) => e ? (e.ok ? "" : " unavailable") : " empty"
+const count = (e) => e && e.left !== null && e.left !== undefined ? `<span class="pb-cb-count">${e.left}</span>` : ""
+const attrs = (slot, i, e, empty) => `data-slot="${slot}"${i !== undefined ? ` data-i="${i}"` : ""}${e ? ` data-ref="${esc(e.ref)}"` : ""} data-tooltip="${esc(tip(e, empty))}"`
+/** A square box's face: the picture, or the number and the name. */
+const face = (e) => !e ? "" : e.t === "item"
+  ? `<img src="${esc(e.img)}" alt="" draggable="false">${count(e)}`
+  : `<span class="pb-cb-text"><b>${signed(e.mod)}</b><small>${esc(e.name)}</small></span>`
+const spare = (e, empty) => `<div class="pb-cb-spare${cls(e)}${e && e.t !== "item" ? " pb-cb-spare-text" : ""}" ${attrs("secondary", undefined, e, empty)}>${
+  !e ? "" : e.t === "item" ? `<img src="${esc(e.img)}" alt="" draggable="false">` : esc(e.abbr)}</div>`
+const hpStrip = (v) => `<div class="pb-cb-hp ${hpBand(v.hp.pct)}" data-slot="hp" role="button" tabindex="0" data-tooltip="Hit points">
+    <div class="pb-cb-hp-fill" style="width:${v.hp.pct}%"></div>
+    <span class="pb-cb-hp-text">${v.hp.value} / ${v.hp.max}${v.hp.temp ? ` <span class="pb-cb-hp-temp">+${v.hp.temp}</span>` : ""}</span>
+  </div>`
 
-/** The bar's markup. Boxes: art (1) + AC (3), weapon (2) + its small spare, three picks (4), saves (5–7), health (8). */
+/** The combat face. Boxes: art (1) + AC (3), weapon (2) + its small spare, three picks (4), small checks (5–7), health (8). */
 export function barHtml(v) {
-  const spareTip = v.secondary ? `Swap: ${v.secondary.name}` : "Spare weapon"
-  const hpTxt = `${v.hp.value} / ${v.hp.max}${v.hp.temp ? ` <span class="pb-cb-hp-temp">+${v.hp.temp}</span>` : ""}`
-  return `<div class="pb-cb-bar" data-actor="${esc(v.id)}" data-tooltip-class="pb-cb-tip">
+  const small = v.small ?? v.saves.map(s => s && { key: s.key, abbr: s.label, name: `${s.label} save`, mod: s.mod, ref: `save:${s.key}` })
+  return `<div class="pb-cb-bar pb-cb-combat" data-actor="${esc(v.id)}" data-tooltip-class="pb-cb-tip">
   <div class="pb-cb-main">
     <div class="pb-cb-art" data-slot="art" data-tooltip="${esc(v.name)}"><img src="${esc(v.img)}" alt="" draggable="false"><span class="pb-cb-ac" data-tooltip="AC">${esc(v.ac)}</span></div>
     <div class="pb-cb-weapon-wrap">
-      <div class="pb-cb-slot pb-cb-weapon${cls(v.primary)}" data-slot="primary" ${v.primary ? `data-item="${esc(v.primary.id)}"` : ""} data-tooltip="${esc(tip(v.primary, "Weapon"))}">${face(v.primary)}</div>
-      <div class="pb-cb-spare${cls(v.secondary)}" data-slot="secondary" ${v.secondary ? `data-item="${esc(v.secondary.id)}"` : ""} data-tooltip="${esc(spareTip)}">${face(v.secondary)}</div>
+      <div class="pb-cb-slot pb-cb-weapon${cls(v.primary)}" ${attrs("primary", undefined, v.primary, "Weapon")}>${face(v.primary)}</div>
+      ${spare(v.secondary, "Spare")}
     </div>
-    ${v.pins.map((p, i) => `<div class="pb-cb-slot pb-cb-pin${cls(p)}" data-slot="pin" data-i="${i}" ${p ? `data-item="${esc(p.id)}"` : ""} data-tooltip="${esc(tip(p, "Spell or feature"))}">${face(p)}</div>`).join("")}
-    <div class="pb-cb-saves">${v.saves.map(s => `<button type="button" class="pb-cb-save" data-save="${s.key}" data-tooltip="${s.label} save ${signed(s.mod)}" aria-label="${s.label} save">${s.label}</button>`).join("")}</div>
+    ${v.pins.map((p, i) => `<div class="pb-cb-slot pb-cb-pin${cls(p)}" ${attrs("pin", i, p, "Spell or feature")}>${face(p)}</div>`).join("")}
+    <div class="pb-cb-saves">${small.map((s, i) => `<button type="button" class="pb-cb-save${s ? "" : " empty"}" ${attrs("small", i, s, "Check")} ${s?.key ? `data-save="${esc(s.key)}"` : ""}>${s ? esc(s.abbr) : "+"}</button>`).join("")}</div>
   </div>
-  <div class="pb-cb-hp ${hpBand(v.hp.pct)}" data-slot="hp" role="button" tabindex="0" data-tooltip="Hit points">
-    <div class="pb-cb-hp-fill" style="width:${v.hp.pct}%"></div>
-    <span class="pb-cb-hp-text">${hpTxt}</span>
+  ${hpStrip(v)}
+</div>`
+}
+
+/** One wide tile (out of combat): picture or icon · name + kind · number. */
+const tile = (e, slot, i, empty, extra = "") => `<div class="pb-cb-tile${cls(e)}${extra ? " has-spare" : ""}" ${attrs(slot, i, e, empty)}>
+      <span class="pb-cb-ic">${!e ? "" : e.t === "item" ? `<img src="${esc(e.img)}" alt="" draggable="false">` : `<i class="fa-solid ${e.icon}"></i>`}</span>
+      <span class="pb-cb-nm"><b>${e ? esc(e.name) : empty}</b>${e ? `<small>${esc(e.kind)}</small>` : ""}</span>${e && e.mod !== null ? `<span class="pb-cb-md">${signed(e.mod)}</span>` : ""}${count(e)}${extra}</div>`
+
+/** The out-of-combat face: art + passive Perception tab, 2 × 2 tiles, one box of small checks, health + rests. */
+export function outHtml(v) {
+  return `<div class="pb-cb-bar pb-cb-out" data-actor="${esc(v.id)}" data-tooltip-class="pb-cb-tip">
+  <div class="pb-cb-main">
+    <div class="pb-cb-art" data-slot="art" data-tooltip="${esc(v.name)}"><img src="${esc(v.img)}" alt="" draggable="false"><span class="pb-cb-pp" data-tooltip="Passive Perception"><i class="fa-solid fa-eye"></i>${esc(v.passive)}</span></div>
+    <div class="pb-cb-tiles">
+      ${tile(v.primary, "primary", undefined, "Choose…", spare(v.secondary, "Spare"))}
+      ${v.pins.map((p, i) => tile(p, "pin", i, "Choose…")).join("")}
+    </div>
+    <div class="pb-cb-rows">${v.small.map((s, i) => `<div class="pb-cb-row${s ? "" : " empty"}" role="button" tabindex="0" ${attrs("small", i, s, "Check")}><span>${s ? esc(s.name) : "+"}</span>${s ? `<b>${signed(s.mod)}</b>` : ""}</div>`).join("")}</div>
+  </div>
+  <div class="pb-cb-hprow">
+    ${hpStrip(v)}
+    <button type="button" class="pb-cb-rest" data-rest="short" data-tooltip="Short rest"><i class="fa-solid fa-mug-hot"></i>Short${v.hd ? ` <span>${v.hd.value}/${v.hd.max}</span>` : ""}</button>
+    <button type="button" class="pb-cb-rest" data-rest="long" data-tooltip="Long rest"><i class="fa-solid fa-bed"></i>Long</button>
   </div>
 </div>`
 }

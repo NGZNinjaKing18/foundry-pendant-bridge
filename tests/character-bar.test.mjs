@@ -50,7 +50,7 @@ test("health box: set, nudge, clamp, ignore junk", () => {
 })
 
 test("savedBar pads to three picks", () => {
-  assert.deepEqual(savedBar(mk()), { primary: null, secondary: null, pins: [null, null, null] })
+  assert.deepEqual(savedBar(mk()), { primary: null, secondary: null, pins: [null, null, null], small: ["save:dex", "save:str", "save:con"] })
 })
 
 import { status, slotsFor, hpBand } from "../scripts/character-bar-model.js"
@@ -83,4 +83,65 @@ test("names in the markup are escaped; empty boxes say how to fill them", () => 
   const html = barHtml(barView(mk([evil], { pins: ["x"] })))
   assert.doesNotMatch(html, /<img onerror/)
   assert.match(barHtml(barView(mk())), /data-tooltip="Spell or feature"/)
+})
+
+import { parseRef, resolve, outView, outHtml, inFight, FACES } from "../scripts/character-bar-model.js"
+
+const pc = (items = [], flags = {}) => {
+  const a = mk(items, {}, {})
+  a.system.skills = { prc: { total: 4, passive: 14 }, inv: { total: 2 }, ste: { total: 5 }, ins: { total: 1 }, sur: { total: 1 }, ath: { total: 6 } }
+  a.system.attributes.hd = { value: 3, max: 5 }
+  a.getFlag = (_m, k) => flags[k]
+  return a
+}
+
+test("a box holds an item, a skill, a save or an ability check (old bare ids still read as items)", () => {
+  assert.deepEqual(parseRef("skill:prc"), { t: "skill", k: "prc" })
+  assert.deepEqual(parseRef("save:wis"), { t: "save", k: "wis" })
+  assert.deepEqual(parseRef("check:str"), { t: "check", k: "str" })
+  assert.deepEqual(parseRef("abc123"), { t: "item", k: "abc123" })
+  assert.equal(parseRef("skill:nope"), null)
+  assert.equal(parseRef(""), null)
+  const a = pc([{ id: "kit", name: "Healer's Kit", type: "consumable", img: "k.png", system: { quantity: 1, uses: { max: 10, value: 7 } } }])
+  assert.deepEqual([resolve("skill:prc", a).name, resolve("skill:prc", a).mod], ["Perception", 4])
+  assert.deepEqual([resolve("save:dex", a).name, resolve("save:dex", a).mod], ["DEX save", 5])
+  assert.equal(resolve("item:kit", a).left, 7)
+  assert.equal(resolve("item:gone", a), null)
+})
+
+test("each face keeps its own boxes; out of combat starts on Perception / Investigation and Stealth, Insight, Survival", () => {
+  const v = outView(pc())
+  assert.equal(v.primary.name, "Perception"); assert.equal(v.secondary.name, "Investigation")
+  assert.deepEqual(v.small.map(s => s.name), ["Stealth", "Insight", "Survival"])
+  assert.equal(v.passive, 14)
+  assert.deepEqual(v.hd, { value: 3, max: 5 })
+  assert.notEqual(FACES.out.flag, FACES.combat.flag)
+  const set = outView(pc([], { charBarOut: { primary: "skill:ath", pins: ["save:wis", null, "check:str"] } }))
+  assert.equal(set.primary.name, "Athletics")
+  assert.equal(set.secondary.name, "Investigation", "a box never set keeps its default")
+  assert.deepEqual(set.pins.map(p => p?.name ?? null), ["WIS save", null, "Strength"])
+})
+
+test("out-of-combat markup: passive tab (not the AC coin), 4 tiles, 3 rows, rests with hit dice", () => {
+  const html = outHtml(outView(pc()))
+  assert.match(html, /pb-cb-pp/); assert.doesNotMatch(html, /pb-cb-ac/)
+  assert.equal((html.match(/class="pb-cb-tile[" ]/g) || []).length, 4)
+  assert.equal((html.match(/class="pb-cb-row[" ]/g) || []).length, 3)
+  assert.match(html, /data-rest="short"[^>]*>.*3\/5/s)
+  assert.match(html, /data-rest="long"/)
+  assert.doesNotMatch(html, /—/)
+})
+
+test("the combat face can hold a skill too: the box shows the number and the name", () => {
+  const html = barHtml(barView(pc([], { charBar: { pins: ["skill:prc", null, null] } })))
+  assert.match(html, /data-ref="skill:prc"/)
+  assert.match(html, /<b>\+4<\/b><small>Perception<\/small>/)
+})
+
+test("in a fight = a started combat with this actor in it", () => {
+  const c = (started, ids) => ({ started, combatants: ids.map(id => ({ actorId: id })) })
+  assert.equal(inFight("A1", [c(true, ["A1", "B"])]), true)
+  assert.equal(inFight("A1", [c(false, ["A1"])]), false, "set up but not started")
+  assert.equal(inFight("A1", [c(true, ["B"])]), false)
+  assert.equal(inFight("A1", []), false)
 })

@@ -26,6 +26,7 @@
   <button type="button" id="run">Run the "Ayla" macro</button>
   <button type="button" id="theme">Light / dark</button>
   <button type="button" id="cfg">Macro settings</button>
+  <button type="button" id="fight">Combat starts</button>
 </div>
 <div id="log"></div>
 <div id="interface">
@@ -72,8 +73,9 @@
   const actor = {
     id: "ayla", name: "Ayla Venn", type: "character", img: art, isOwner: true, hasPlayerOwner: true,
     system: {
-      attributes: { ac: { value: 17 }, hp: { value: low ? 6 : 31, max: 44, temp: low ? 0 : 5, tempmax: 0, get effectiveMax() { return this.max + this.tempmax } } },
-      abilities: { dex: { mod: 2, save: { value: 2 } }, str: { mod: 3, save: { value: 6 } }, con: { mod: 2, save: { value: 5 } } },
+      attributes: { hd: { value: 3, max: 5 }, ac: { value: 17 }, hp: { value: low ? 6 : 31, max: 44, temp: low ? 0 : 5, tempmax: 0, get effectiveMax() { return this.max + this.tempmax } } },
+      abilities: { dex: { mod: 2, save: { value: 2 } }, str: { mod: 3, save: { value: 6 } }, con: { mod: 2, save: { value: 5 } }, int: { mod: 2, save: { value: 2 } }, wis: { mod: 1, save: { value: 1 } }, cha: { mod: 0, save: { value: 0 } } },
+      skills: { prc: { total: 4, passive: 14 }, inv: { total: 2 }, ste: { total: 5 }, ins: { total: 1 }, sur: { total: 1 }, ath: { total: 6 }, acr: { total: 2 }, ani: { total: 1 }, arc: { total: 2 }, dec: { total: 0 }, his: { total: 2 }, itm: { total: 0 }, med: { total: 1 }, nat: { total: 2 }, prf: { total: 0 }, per: { total: 0 }, rel: { total: 2 }, slt: { total: 2 } },
       spells: { spell1: { value: 0, max: 4 }, spell2: { value: low ? 0 : 2, max: 3 }, spell3: { value: low ? 0 : 1, max: 2 } },
     },
     items: { contents: items, get: (id) => items.find(i => i.id === id) },
@@ -86,12 +88,15 @@
       log(`update: ${JSON.stringify(d)}`); Hooks.callAll("updateActor", actor, d)
     },
     async rollSavingThrow(c) { log(`save: ${c.ability}`) },
+    async rollSkill(c) { log(`skill: ${c.skill}`) },
+    async rollAbilityCheck(c) { log(`check: ${c.ability}`) },
+    async shortRest() { log("short rest") }, async longRest() { log("long rest") },
     sheet: { render() { log("sheet opens") } },
   }
   items.forEach(i => i.parent = actor)
   if (!empty) flags["pendant-bridge"] = { charBar: { primary: "sw", secondary: "bw", pins: ["fb", "ms", "sw2"] } }
 
-  window.game = { user: { id: "u1", isGM: false, can: () => true }, actors: { contents: [actor], get: id => id === actor.id ? actor : null }, settings: { get: () => ({}) } }
+  window.game = { user: { id: "u1", isGM: false, can: () => true }, actors: { contents: [actor], get: id => id === actor.id ? actor : null }, settings: { get: () => ({}) }, combats: { contents: [] } }
   window.ui = { notifications: { warn: m => log(`WARN: ${m}`), info: m => log(`INFO: ${m}`) } }
   class Macro { constructor(d) { Object.assign(this, d) } getFlag(m, k) { return this.flags?.[m]?.[k] } get canExecute() { return true } execute() { log("ran as a normal chat macro") } }
   window.CONFIG = { Macro: { documentClass: Macro } }
@@ -134,6 +139,13 @@
     document.body.append(m)
     Hooks.callAll("renderMacroConfig", { document: macro }, m)
   }
+  document.getElementById("fight").onclick = () => {
+    const on = !game.combats.contents.length
+    game.combats.contents = on ? [{ started: true, combatants: [{ actorId: "ayla" }] }] : []
+    Hooks.callAll(on ? "combatStart" : "deleteCombat")
+    document.getElementById("fight").textContent = on ? "Combat ends" : "Combat starts"
+  }
+  if (q.has("fighting")) document.getElementById("fight").click()
   if (q.has("open")) macro.execute()
 </script>
 </body>
