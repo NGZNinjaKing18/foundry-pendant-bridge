@@ -92,6 +92,12 @@ export function paintBar(root = document.getElementById("hotbar"), see = seeing,
   }
 }
 
+/** Shut the realm menu (the character bar takes the hotbar's place). */
+export function closeRealm(el = document.getElementById("hotbar")) {
+  open = false
+  el?.classList.remove(OPEN)
+}
+
 /** Wire one rendered hotbar (Foundry re-renders it, so this runs each time). */
 export function wireHotbar(el, flip = toggleSee, see = seeing, act = doAct) {
   if (!el) return

@@ -1,0 +1,120 @@
+/* Character bar (character-bar.js): a "Character" macro swaps the hotbar's macro boxes for one
+   character's bar. Built from the hotbar's own look: the same slot colour, 10px corners, warm hover
+   border, light/dark theme variables (--slot-color, --key-text-color). */
+
+#hotbar .pb-cb-bar, #hotbar .pb-cb-back { display: none; }
+
+/* Open: the bar grows upward from the hotbar's bottom edge; menu + mute make way for Back. */
+#hotbar.pb-char-open,
+#hotbar.pb-char-open.compact, #hotbar.pb-char-open.md.offset, #hotbar.pb-char-open.sm {
+  height: auto; align-items: flex-end;
+}
+#hotbar.pb-char-open #action-bar,
+#hotbar.pb-char-open .pb-realm-bar,
+#hotbar.pb-char-open #hotbar-controls-left,
+#hotbar.pb-char-open button[data-action="menu"],
+#hotbar.pb-char-open button[data-action="mute"] { display: none; }
+#hotbar.pb-char-open #hotbar-controls-right { visibility: visible; pointer-events: all; }
+
+#hotbar.pb-char-open .pb-cb-bar {
+  --pb-cb-text: var(--key-text-color, var(--color-light-1));
+  display: flex; flex-direction: column; gap: 6px; flex: none; pointer-events: all;
+}
+
+/* Back — a tall slot standing where the menu + mute buttons were. */
+#hotbar.pb-char-open .pb-cb-back {
+  display: grid; place-items: center; flex: none; align-self: stretch;
+  width: calc(var(--hotbar-size) * .42); height: auto; min-height: var(--hotbar-size); padding: 0; margin: 0;
+  border: 2px solid transparent; border-radius: 10px; cursor: var(--cursor-pointer);
+  background: var(--slot-color, var(--color-cool-5-90)); color: var(--key-text-color, var(--color-light-1));
+  font-family: inherit; font-size: var(--font-size-11, .6875rem); font-weight: 600; letter-spacing: .18em;
+}
+#hotbar .pb-cb-back span { writing-mode: vertical-rl; transform: rotate(180deg); pointer-events: none; }
+#hotbar .pb-cb-back:hover, #hotbar .pb-cb-back:focus-visible { border-color: var(--color-warm-1); color: var(--color-warm-2); }
+
+/* Boxes. */
+#hotbar .pb-cb-main { display: flex; align-items: flex-end; gap: 8px; }
+#hotbar .pb-cb-art, #hotbar .pb-cb-slot, #hotbar .pb-cb-spare {
+  position: relative; flex: none; box-sizing: border-box;
+  border: 2px solid transparent; border-radius: 10px;
+  background: var(--slot-color, var(--color-cool-5-90)); cursor: var(--cursor-pointer);
+}
+#hotbar .pb-cb-art { width: calc(var(--hotbar-size) * 1.75); height: calc(var(--hotbar-size) * 1.75); }
+#hotbar .pb-cb-weapon-wrap { position: relative; flex: none; }
+#hotbar .pb-cb-weapon { width: calc(var(--hotbar-size) * 1.35); height: calc(var(--hotbar-size) * 1.35); }
+#hotbar .pb-cb-pin { width: var(--hotbar-size); height: var(--hotbar-size); }
+#hotbar .pb-cb-spare {
+  position: absolute; top: -8px; right: -8px; z-index: 2;
+  width: calc(var(--hotbar-size) * .48); height: calc(var(--hotbar-size) * .48);
+  border-radius: 7px; border-color: var(--color-cool-4, #302831); box-shadow: 0 0 4px rgba(0, 0, 0, .6);
+}
+#hotbar .pb-cb-art > img, #hotbar .pb-cb-slot > img, #hotbar .pb-cb-spare > img {
+  display: block; width: 100%; height: 100%; object-fit: cover; border: none; border-radius: 8px; pointer-events: none;
+}
+#hotbar .pb-cb-spare > img { border-radius: 5px; }
+#hotbar .pb-cb-art:hover, #hotbar .pb-cb-slot:hover, #hotbar .pb-cb-spare:hover { border-color: var(--color-warm-1); }
+#hotbar .pb-cb-slot.drop-target, #hotbar .pb-cb-spare.drop-target { background: var(--color-cool-4); border-color: var(--color-warm-2); }
+
+/* AC — the circle in the art's corner. */
+#hotbar .pb-cb-ac {
+  position: absolute; top: -8px; left: -8px; z-index: 2; box-sizing: border-box;
+  width: calc(var(--hotbar-size) * .5); height: calc(var(--hotbar-size) * .5);
+  display: grid; place-items: center; border-radius: 50%;
+  background: var(--key-bg-color-full, var(--color-cool-5)); color: var(--pb-cb-text);
+  border: 2px solid var(--color-warm-1); box-shadow: 0 0 4px rgba(0, 0, 0, .6);
+  font-size: var(--font-size-14, .875rem); font-weight: 700; font-variant-numeric: tabular-nums; cursor: default;
+}
+
+/* Out of slots / charges: grey. */
+#hotbar .pb-cb-bar .unavailable > img { filter: grayscale(1) brightness(.75); opacity: .55; }
+#hotbar .pb-cb-count {
+  position: absolute; right: 0; bottom: 0; min-width: 18px; padding: 0 3px; box-sizing: border-box;
+  line-height: 18px; text-align: center; border-radius: 8px 0 8px 0; pointer-events: none;
+  background: var(--key-bg-color-full, var(--color-cool-5)); color: var(--pb-cb-text);
+  font-size: var(--font-size-11, .6875rem); font-variant-numeric: tabular-nums;
+}
+#hotbar .unavailable > .pb-cb-count { color: var(--color-level-error); }
+#hotbar .pb-cb-slot.empty::after, #hotbar .pb-cb-spare.empty::after {
+  content: "+"; font-weight: 300; line-height: 1;
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  color: var(--pb-cb-text); opacity: .3; font-size: calc(var(--hotbar-size) * .4);
+}
+#hotbar .pb-cb-spare.empty::after { font-size: calc(var(--hotbar-size) * .3); }
+#hotbar .pb-cb-slot.empty:hover::after, #hotbar .pb-cb-spare.empty:hover::after { opacity: .6; }
+
+/* Saves — three tiny buttons stacked on the right. */
+#hotbar .pb-cb-saves { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; flex: none; }
+#hotbar .pb-cb-bar .pb-cb-save {
+  box-sizing: border-box; flex: none; margin: 0; padding: 0; cursor: var(--cursor-pointer);
+  width: calc(var(--hotbar-size) * .62); height: calc((var(--hotbar-size) - 8px) / 3);
+  border: 2px solid transparent; border-radius: 6px;
+  background: var(--slot-color, var(--color-cool-5-90)); color: var(--pb-cb-text);
+  font-family: inherit; font-size: var(--font-size-10, .625rem); font-weight: 600; letter-spacing: .06em; line-height: 1;
+}
+#hotbar .pb-cb-bar .pb-cb-save:hover, #hotbar .pb-cb-bar .pb-cb-save:focus-visible { border-color: var(--color-warm-1); color: var(--color-warm-2); }
+
+/* Health — a strip under the boxes; click to type. */
+#hotbar .pb-cb-hp {
+  position: relative; box-sizing: border-box; height: 20px; overflow: hidden; cursor: var(--cursor-pointer);
+  border: 2px solid transparent; border-radius: 6px; background: var(--slot-color, var(--color-cool-5-90));
+}
+#hotbar .pb-cb-hp:hover, #hotbar .pb-cb-hp:focus-visible { border-color: var(--color-warm-1); outline: none; }
+#hotbar .pb-cb-hp-fill { position: absolute; inset: 0 auto 0 0; opacity: .75; transition: width .25s ease; }
+#hotbar .pb-cb-hp.high .pb-cb-hp-fill { background: var(--color-level-success, #26b231); }
+#hotbar .pb-cb-hp.mid .pb-cb-hp-fill { background: var(--color-level-warning, #ee9b3a); }
+#hotbar .pb-cb-hp.low .pb-cb-hp-fill { background: var(--color-level-error, #ce0707); }
+#hotbar .pb-cb-hp-text {
+  position: relative; display: block; line-height: 16px; text-align: center; pointer-events: none;
+  color: var(--color-light-1); text-shadow: 0 0 3px #000, 0 0 2px #000;
+  font-size: var(--font-size-12, .75rem); font-weight: 600; font-variant-numeric: tabular-nums;
+}
+#hotbar .pb-cb-hp-temp { color: var(--color-level-info, #59a1f6); }
+#hotbar .pb-cb-hp.editing .pb-cb-hp-text { visibility: hidden; }
+#hotbar .pb-cb-bar .pb-cb-hp-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; margin: 0; padding: 0 6px;
+  border: none; border-radius: 4px; text-align: center; font-size: var(--font-size-12, .75rem);
+  background: var(--color-cool-5, #1b1a20); color: var(--color-light-1);
+}
+
+/* Macro settings: the character picker only shows for the Character type. */
+.macro-config .pb-cb-pick[hidden], .macro-config .form-group[hidden] { display: none; }

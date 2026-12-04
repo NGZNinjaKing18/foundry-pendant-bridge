@@ -17,7 +17,7 @@
       "mount": { "htmlFields": ["description"] }
     }
   },
-  "styles": ["styles/pendant-bridge.css", "styles/table-log.css", "styles/item-panel.css", "styles/profiles.css", "styles/session-over.css", "styles/mount.css"],
+  "styles": ["styles/pendant-bridge.css", "styles/table-log.css", "styles/item-panel.css", "styles/profiles.css", "styles/session-over.css", "styles/mount.css", "styles/character-bar.css"],
   "languages": [
     { "lang": "en", "name": "English", "path": "lang/en.json" }
   ],

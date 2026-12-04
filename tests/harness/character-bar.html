@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Character Bar Harness</title>
+<!-- Dev harness (not loaded by Foundry): the REAL scripts/character-bar.js drawn into a copy of Foundry v14's
+     hotbar, styled by the REAL core stylesheet from the table's server. Serve the Downloads folder (launch config
+     "campaign-page-harness") and open /foundry-pendant-bridge/tests/harness/character-bar.html.
+     ?light = light theme · ?empty = a character with nothing chosen yet · ?low = 6 HP, no slots left. Made-up character. -->
+<link rel="stylesheet" href="https://vtt.albuna.net/css/foundry2.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="../../styles/pendant-bridge.css">
+<link rel="stylesheet" href="../../styles/character-bar.css">
+<style>
+  body { margin: 0; height: 100vh; overflow: hidden; background: radial-gradient(#3a4a36, #141a12); }
+  #interface { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; pointer-events: none; }
+  #harness { position: fixed; top: 8px; left: 8px; display: flex; gap: 6px; z-index: 9; }
+  #harness button { width: auto; padding: 0 10px; }
+  #log { position: fixed; top: 44px; left: 8px; font: 12px monospace; color: #cfc; white-space: pre; z-index: 9; }
+  #action-bar { list-style: none; margin: 0; padding: 0; }
+  #macro { position: fixed; top: 8px; right: 8px; width: 420px; z-index: 9; }
+</style>
+</head>
+<body class="vtt game system-dnd5e theme-dark">
+<div id="harness">
+  <button type="button" id="run">Run the "Ayla" macro</button>
+  <button type="button" id="theme">Light / dark</button>
+  <button type="button" id="cfg">Macro settings</button>
+</div>
+<div id="log"></div>
+<div id="interface">
+  <aside id="hotbar" class="faded-ui flexrow">
+    <div id="hotbar-controls-left" class="hotbar-controls flexcol">
+      <button type="button" class="ui-control icon fa-solid fa-bars" data-action="menu"></button>
+      <button type="button" class="ui-control icon fa-solid fa-volume" data-action="mute"></button>
+    </div>
+    <ol id="action-bar" class="flexrow"></ol>
+    <div id="hotbar-controls-right" class="hotbar-controls flexrow">
+      <div id="hotbar-page-controls" class="flexcol">
+        <button type="button" class="hotbar-page-control ui-control icon fa-solid fa-caret-up page-prev" data-action="page" data-direction="-1"></button>
+        <span class="hotbar-page-number">1</span>
+        <button type="button" class="hotbar-page-control ui-control icon fa-solid fa-caret-down page-next" data-action="page" data-direction="1"></button>
+      </div>
+      <div class="flexcol">
+        <button type="button" class="ui-control icon fa-solid fa-lock-open" data-action="lock"></button>
+        <button type="button" class="ui-control icon fa-solid fa-trash" data-action="clear"></button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+  const q = new URLSearchParams(location.search)
+  if (!q.has("keep")) localStorage.removeItem("pendant-bridge.charBar.u1")   // ?keep = test the reload memory
+  const hooks = {}
+  window.Hooks = { on(n, f) { (hooks[n] ||= []).push(f) }, once(n, f) { (hooks[n] ||= []).push(f) }, callAll(n, ...a) { for (const f of hooks[n] || []) f(...a) }, call(n, ...a) { for (const f of hooks[n] || []) f(...a); return true } }
+  const log = (m) => { const el = document.getElementById("log"); el.textContent = (m + "\n" + el.textContent).split("\n").slice(0, 12).join("\n") }
+  const pic = (c, g) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' fill='${c}'/><text x='20' y='27' font-size='20' text-anchor='middle' fill='rgba(255,255,255,.85)'>${g}</text></svg>`)}`
+  const art = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#6b4a8a'/><stop offset='1' stop-color='#22142e'/></linearGradient></defs><rect width='100' height='100' fill='url(#g)'/><circle cx='50' cy='40' r='18' fill='#e8c7a0'/><path d='M20 100 C24 66 76 66 80 100Z' fill='#3b5d8f'/><path d='M30 36 C32 14 68 14 70 36 C62 26 38 26 30 36Z' fill='#5a2d1b'/></svg>`)}`
+  const flags = {}
+  const low = q.has("low"), empty = q.has("empty")
+  const mkItem = (id, name, type, img, system = {}) => ({ id, name, type, img, system, uuid: `Actor.ayla.Item.${id}`, parent: null,
+    async use() { log(`use: ${name}`) } })
+  const items = [
+    mkItem("sw", "Longsword", "weapon", pic("#7a5a2a", "⚔")),
+    mkItem("bw", "Longbow", "weapon", pic("#3e6b3a", "🏹")),
+    mkItem("fb", "Fireball", "spell", pic("#b5461b", "🔥"), { level: 3, method: "spell" }),
+    mkItem("ms", "Misty Step", "spell", pic("#3f6fa8", "✧"), { level: 2, method: "spell" }),
+    mkItem("sw2", "Second Wind", "feat", pic("#8a7a2a", "✚"), { uses: { max: 1, spent: low ? 1 : 0, value: low ? 0 : 1 } }),
+    mkItem("fv", "Fire Bolt", "spell", pic("#c2601e", "✦"), { level: 0, method: "spell" }),
+    mkItem("cls", "Fighter", "class", pic("#444", "F")),
+  ]
+  const actor = {
+    id: "ayla", name: "Ayla Venn", type: "character", img: art, isOwner: true, hasPlayerOwner: true,
+    system: {
+      attributes: { ac: { value: 17 }, hp: { value: low ? 6 : 31, max: 44, temp: low ? 0 : 5, tempmax: 0, get effectiveMax() { return this.max + this.tempmax } } },
+      abilities: { dex: { mod: 2, save: { value: 2 } }, str: { mod: 3, save: { value: 6 } }, con: { mod: 2, save: { value: 5 } } },
+      spells: { spell1: { value: 0, max: 4 }, spell2: { value: low ? 0 : 2, max: 3 }, spell3: { value: low ? 0 : 1, max: 2 } },
+    },
+    items: { contents: items, get: (id) => items.find(i => i.id === id) },
+    getFlag: (m, k) => flags[m]?.[k],
+    async update(d) {
+      for (const [k, v] of Object.entries(d)) {
+        if (k === "system.attributes.hp.value") actor.system.attributes.hp.value = v
+        else if (k.startsWith("flags.")) { const [, m, key] = k.split("."); (flags[m] ||= {})[key] = v }
+      }
+      log(`update: ${JSON.stringify(d)}`); Hooks.callAll("updateActor", actor, d)
+    },
+    async rollSavingThrow(c) { log(`save: ${c.ability}`) },
+    sheet: { render() { log("sheet opens") } },
+  }
+  items.forEach(i => i.parent = actor)
+  if (!empty) flags["pendant-bridge"] = { charBar: { primary: "sw", secondary: "bw", pins: ["fb", "ms", "sw2"] } }
+
+  window.game = { user: { id: "u1", isGM: false, can: () => true }, actors: { contents: [actor], get: id => id === actor.id ? actor : null }, settings: { get: () => ({}) } }
+  window.ui = { notifications: { warn: m => log(`WARN: ${m}`), info: m => log(`INFO: ${m}`) } }
+  class Macro { constructor(d) { Object.assign(this, d) } getFlag(m, k) { return this.flags?.[m]?.[k] } get canExecute() { return true } execute() { log("ran as a normal chat macro") } }
+  window.CONFIG = { Macro: { documentClass: Macro } }
+  window.fromUuidSync = (u) => items.find(i => i.uuid === u)
+  window.fromUuid = async (u) => fromUuidSync(u)
+  window.foundry = {
+    utils: { getProperty: (o, p) => p.split(".").reduce((x, k) => x?.[k], o), escapeHTML: s => s },
+    applications: {
+      api: { DialogV2: { async prompt({ window: w, content, ok }) {
+        const d = document.createElement("dialog"); d.className = "application"; d.style.cssText = "padding:12px;width:340px"
+        d.innerHTML = `<form method="dialog"><h3 style="margin-top:0">${w.title}</h3>${content}<button style="margin-top:8px">${ok.label}</button></form>`
+        document.body.append(d); d.showModal()
+        return new Promise(r => d.querySelector("form").addEventListener("submit", e => { const btn = d.querySelector("button"); btn.form = d.querySelector("form"); r(ok.callback(e, btn)); d.remove() }))
+      } } },
+      ux: { TextEditor: { implementation: { getDragEventData: e => JSON.parse(e.dataTransfer.getData("text/plain")) } } },
+    },
+  }
+  window.macro = new Macro({ name: "Ayla", type: "chat", flags: { "pendant-bridge": { character: "ayla" } } })
+  // the ten stock slots
+  document.getElementById("action-bar").innerHTML = Array.from({ length: 10 }, (_, i) =>
+    `<li class="slot ${i < 2 ? "full" : "open"}" data-slot="${i + 1}">${i < 2 ? `<img class="slot-icon" src="${i ? pic("#555", "M") : art}">` : ""}<span class="key">${(i + 1) % 10}</span></li>`).join("")
+  if (q.has("light")) document.body.classList.replace("theme-dark", "theme-light")
+</script>
+<script type="module">
+  await import("../../scripts/character-bar.js")
+  const hb = document.getElementById("hotbar")
+  Hooks.callAll("ready")
+  Hooks.callAll("renderHotbar", {}, hb)
+  document.querySelector('#action-bar .slot[data-slot="1"]').addEventListener("click", () => macro.execute())
+  document.getElementById("run").onclick = () => macro.execute()
+  document.getElementById("theme").onclick = () => document.body.classList.toggle("theme-light") | document.body.classList.toggle("theme-dark")
+  // macro settings: a stand-in for core's form, so the injected Type choice + picker can be seen
+  document.getElementById("cfg").onclick = () => {
+    let m = document.getElementById("macro")
+    if (m) return m.remove()
+    m = document.createElement("div"); m.id = "macro"; m.className = "application macro-config themed theme-dark"
+    m.innerHTML = `<section class="window-content standard-form" style="padding:10px;background:var(--background, #1c1b22)">
+      <div class="form-group"><label>Type</label><div class="form-fields"><select name="type"><option value="chat">Chat</option><option value="script">Script</option></select></div></div>
+      <div class="form-group stacked"><label>Command</label><textarea name="command" rows="5"></textarea></div></section>`
+    document.body.append(m)
+    Hooks.callAll("renderMacroConfig", { document: macro }, m)
+  }
+  if (q.has("open")) macro.execute()
+</script>
+</body>
+</html>

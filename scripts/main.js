@@ -46,6 +46,7 @@ import {} from "./scene-dir.js"     // Scenes sidebar while RealmScreen is conne
 import {} from "./people-chips.js"  // RealmScreen's people as numbers on each viewer's canvas; one town spreads at max zoom
 import { seeing, views } from "./my-view.js"   // each account's own eye switches (the grid overlay obeys "grid")
 import {} from "./realm-menu.js"     // hotbar hooded button → empty slot-row menu in the hotbar's place
+import {} from "./character-bar.js"   // a "Character" macro type: running it swaps the macro boxes for one character's bar
 import {} from "./item-panel.js"     // Item panel window: Compendium tab + sheet Inventory tab buttons
 import { setItemCaptureSender } from "./item-capture.js"   // items handed out during a live game → RealmScreen (item.handout)
 import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver / gold)
