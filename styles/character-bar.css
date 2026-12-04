@@ -21,7 +21,7 @@
   display: flex; flex-direction: column; gap: 6px; flex: none; pointer-events: all;
 }
 
-/* Back — a tall slot standing where the menu + mute buttons were. */
+/* Back, a tall slot standing where the menu + mute buttons were. */
 #hotbar.pb-char-open .pb-cb-back {
   display: grid; place-items: center; flex: none; align-self: stretch;
   width: calc(var(--hotbar-size) * .42); height: auto; min-height: var(--hotbar-size); padding: 0; margin: 0;
@@ -55,7 +55,7 @@
 #hotbar .pb-cb-art:hover, #hotbar .pb-cb-slot:hover, #hotbar .pb-cb-spare:hover { border-color: var(--color-warm-1); }
 #hotbar .pb-cb-slot.drop-target, #hotbar .pb-cb-spare.drop-target { background: var(--color-cool-4); border-color: var(--color-warm-2); }
 
-/* AC — the circle in the art's corner. */
+/* AC, the circle in the art's corner. */
 #hotbar .pb-cb-ac {
   position: absolute; top: -8px; left: -8px; z-index: 2; box-sizing: border-box;
   width: calc(var(--hotbar-size) * .5); height: calc(var(--hotbar-size) * .5);
@@ -82,7 +82,7 @@
 #hotbar .pb-cb-spare.empty::after { font-size: calc(var(--hotbar-size) * .3); }
 #hotbar .pb-cb-slot.empty:hover::after, #hotbar .pb-cb-spare.empty:hover::after { opacity: .6; }
 
-/* Saves — three tiny buttons stacked on the right. */
+/* Saves, three tiny buttons stacked on the right. */
 #hotbar .pb-cb-saves { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; flex: none; }
 #hotbar .pb-cb-bar .pb-cb-save {
   box-sizing: border-box; flex: none; margin: 0; padding: 0; cursor: var(--cursor-pointer);
@@ -93,7 +93,7 @@
 }
 #hotbar .pb-cb-bar .pb-cb-save:hover, #hotbar .pb-cb-bar .pb-cb-save:focus-visible { border-color: var(--color-warm-1); color: var(--color-warm-2); }
 
-/* Health — a strip under the boxes; click to type. */
+/* Health, a strip under the boxes; click to type. */
 #hotbar .pb-cb-hp {
   position: relative; box-sizing: border-box; height: 20px; overflow: hidden; cursor: var(--cursor-pointer);
   border: 2px solid transparent; border-radius: 6px; background: var(--slot-color, var(--color-cool-5-90));
@@ -118,3 +118,6 @@
 
 /* Macro settings: the character picker only shows for the Character type. */
 .macro-config .pb-cb-pick[hidden], .macro-config .form-group[hidden] { display: none; }
+
+/* Small tooltips for the bar (Foundry's #tooltip takes data-tooltip-class). */
+#tooltip.pb-cb-tip { padding: 2px 6px; font-size: var(--font-size-11, .6875rem); line-height: 1.3; max-width: 200px; }

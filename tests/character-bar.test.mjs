@@ -63,7 +63,7 @@ test("dnd5e 6 spell methods: ritual / at-will / innate never spend a slot; pact 
   assert.equal(status({ type: "spell", system: { level: 1, method: "spell" } }, a).ok, true, "a pact slot can cast it")
   assert.equal(slotsFor(4, a), 0)
   const out = status({ type: "spell", system: { level: 4, method: "spell" } }, a)
-  assert.deepEqual([out.ok, out.why], [false, "no spell slots left"])
+  assert.deepEqual([out.ok, out.why], [false, "no slots"])
   assert.equal(status({ type: "spell", system: { level: 1, preparation: { mode: "prepared" } } }, mk()).ok, true, "pre-5.1 data still reads")
 })
 
@@ -82,5 +82,5 @@ test("names in the markup are escaped; empty boxes say how to fill them", () => 
   const evil = { id: "x", name: '<img onerror=1>"', img: "i.png", type: "feat", system: {} }
   const html = barHtml(barView(mk([evil], { pins: ["x"] })))
   assert.doesNotMatch(html, /<img onerror/)
-  assert.match(barHtml(barView(mk())), /drop one here, or click to choose/)
+  assert.match(barHtml(barView(mk())), /data-tooltip="Spell or feature"/)
 })

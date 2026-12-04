@@ -1,5 +1,5 @@
 // ──────────────────────────────────────────────────────────────
-// Character bar — the pure half (no Foundry globals; tested in tests/character-bar.test.mjs).
+// Character bar, the pure half (no Foundry globals; tested in tests/character-bar.test.mjs).
 // Reads a dnd5e actor (checked against dnd5e 6.0.5) into what the bar draws, and works out
 // what greys out. The Foundry half is character-bar.js.
 // ──────────────────────────────────────────────────────────────
@@ -50,14 +50,14 @@ export function status(item, actor) {
     const lvl = num(sys.level)
     const method = methodOf(sys)
     if (lvl === 0 || FREE_METHODS.has(method)) {
-      return left === null ? { ok: true, left: null, why: "" } : { ok: left > 0, left, why: left > 0 ? "" : "no uses left" }
+      return left === null ? { ok: true, left: null, why: "" } : { ok: left > 0, left, why: left > 0 ? "" : "no uses" }
     }
     const slots = slotsFor(lvl, actor, method)
-    return { ok: slots > 0, left: null, why: slots > 0 ? "" : "no spell slots left" }
+    return { ok: slots > 0, left: null, why: slots > 0 ? "" : "no slots" }
   }
   if (item.type === "consumable" && sys.quantity !== undefined && num(sys.quantity) <= 0) return { ok: false, left: 0, why: "none left" }
   if (left === null) return { ok: true, left: null, why: "" }
-  return { ok: left > 0, left, why: left > 0 ? "" : "no charges left" }
+  return { ok: left > 0, left, why: left > 0 ? "" : "no charges" }
 }
 export const available = (item, actor) => status(item, actor).ok
 
@@ -83,7 +83,7 @@ export function barView(actor) {
   const saved = savedBar(actor)
   return {
     id: actor?.id, name: actor?.name || "", img: actor?.img || "icons/svg/mystery-man.svg",
-    ac: actor?.system?.attributes?.ac?.value ?? "—",
+    ac: actor?.system?.attributes?.ac?.value ?? "-",
     hp: { value, max, temp, pct: max > 0 ? Math.max(0, Math.min(100, Math.round(value / max * 100))) : 0 },
     primary: slot(itemById(actor, saved.primary), actor),
     secondary: slot(itemById(actor, saved.secondary), actor),
@@ -109,25 +109,25 @@ export function parseHp(text, current, max) {
 /** Health bar colour band, like the token bar: high / mid / low. */
 export const hpBand = (pct) => (pct > 50 ? "high" : pct > 25 ? "mid" : "low")
 
-const tip = (s, empty) => s ? `${s.name}${s.why ? ` — ${s.why}` : ""}` : empty
+const tip = (s, empty) => s ? `${s.name}${s.why ? ` (${s.why})` : ""}` : empty
 const cls = (s) => s ? (s.ok ? "" : " unavailable") : " empty"
 const face = (s) => s ? `<img src="${esc(s.img)}" alt="" draggable="false">${s.left !== null && s.left !== undefined ? `<span class="pb-cb-count">${s.left}</span>` : ""}` : ""
 
 /** The bar's markup. Boxes: art (1) + AC (3), weapon (2) + its small spare, three picks (4), saves (5–7), health (8). */
 export function barHtml(v) {
-  const spareTip = v.secondary ? `Swap to ${v.secondary.name}` : "Spare weapon — drop one here, or right-click to choose"
+  const spareTip = v.secondary ? `Swap: ${v.secondary.name}` : "Spare weapon"
   const hpTxt = `${v.hp.value} / ${v.hp.max}${v.hp.temp ? ` <span class="pb-cb-hp-temp">+${v.hp.temp}</span>` : ""}`
-  return `<div class="pb-cb-bar" data-actor="${esc(v.id)}">
+  return `<div class="pb-cb-bar" data-actor="${esc(v.id)}" data-tooltip-class="pb-cb-tip">
   <div class="pb-cb-main">
-    <div class="pb-cb-art" data-slot="art" data-tooltip="${esc(v.name)} — double-click for the sheet"><img src="${esc(v.img)}" alt="" draggable="false"><span class="pb-cb-ac" data-tooltip="Armor Class">${esc(v.ac)}</span></div>
+    <div class="pb-cb-art" data-slot="art" data-tooltip="${esc(v.name)}"><img src="${esc(v.img)}" alt="" draggable="false"><span class="pb-cb-ac" data-tooltip="AC">${esc(v.ac)}</span></div>
     <div class="pb-cb-weapon-wrap">
-      <div class="pb-cb-slot pb-cb-weapon${cls(v.primary)}" data-slot="primary" ${v.primary ? `data-item="${esc(v.primary.id)}"` : ""} data-tooltip="${esc(tip(v.primary, "Weapon — drop one here, or click to choose"))}${v.primary && v.secondary ? " (right-click: swap)" : ""}">${face(v.primary)}</div>
+      <div class="pb-cb-slot pb-cb-weapon${cls(v.primary)}" data-slot="primary" ${v.primary ? `data-item="${esc(v.primary.id)}"` : ""} data-tooltip="${esc(tip(v.primary, "Weapon"))}">${face(v.primary)}</div>
       <div class="pb-cb-spare${cls(v.secondary)}" data-slot="secondary" ${v.secondary ? `data-item="${esc(v.secondary.id)}"` : ""} data-tooltip="${esc(spareTip)}">${face(v.secondary)}</div>
     </div>
-    ${v.pins.map((p, i) => `<div class="pb-cb-slot pb-cb-pin${cls(p)}" data-slot="pin" data-i="${i}" ${p ? `data-item="${esc(p.id)}"` : ""} data-tooltip="${esc(tip(p, "Spell or feature — drop one here, or click to choose"))}">${face(p)}</div>`).join("")}
-    <div class="pb-cb-saves">${v.saves.map(s => `<button type="button" class="pb-cb-save" data-save="${s.key}" data-tooltip="${s.label} saving throw ${signed(s.mod)}" aria-label="${s.label} save">${s.label}</button>`).join("")}</div>
+    ${v.pins.map((p, i) => `<div class="pb-cb-slot pb-cb-pin${cls(p)}" data-slot="pin" data-i="${i}" ${p ? `data-item="${esc(p.id)}"` : ""} data-tooltip="${esc(tip(p, "Spell or feature"))}">${face(p)}</div>`).join("")}
+    <div class="pb-cb-saves">${v.saves.map(s => `<button type="button" class="pb-cb-save" data-save="${s.key}" data-tooltip="${s.label} save ${signed(s.mod)}" aria-label="${s.label} save">${s.label}</button>`).join("")}</div>
   </div>
-  <div class="pb-cb-hp ${hpBand(v.hp.pct)}" data-slot="hp" role="button" tabindex="0" data-tooltip="Hit points — click and type 12 to set, +4 to heal, -3 to hurt">
+  <div class="pb-cb-hp ${hpBand(v.hp.pct)}" data-slot="hp" role="button" tabindex="0" data-tooltip="Hit points">
     <div class="pb-cb-hp-fill" style="width:${v.hp.pct}%"></div>
     <span class="pb-cb-hp-text">${hpTxt}</span>
   </div>

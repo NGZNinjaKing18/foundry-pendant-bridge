@@ -1,5 +1,5 @@
 // ──────────────────────────────────────────────────────────────
-// Character bar — a macro of type "Character" (pick one of your actors in the macro's
+// Character bar, a macro of type "Character" (pick one of your actors in the macro's
 // settings). Running it swaps the hotbar's ten macro boxes for one character's bar:
 //
 //   [B]  [art + AC] [weapon + spare] [pick] [pick] [pick] [DEX/STR/CON]
@@ -15,7 +15,7 @@
 //    lock / trash buttons on the right stay.
 //
 // Native-first like realm-menu.js: Foundry's own hotbar stays; its stock parts are only hidden.
-// The macro stays a plain chat macro carrying flags.pendant-bridge.character — the "Character"
+// The macro stays a plain chat macro carrying flags.pendant-bridge.character, the "Character"
 // choice in the Type list is ours (it submits as "chat"), so players need no script permission.
 // Checked against Foundry v14.368 (Hotbar, MacroConfig, Macro#execute) and dnd5e 6.0.5.
 // ──────────────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ Hooks.on("renderMacroConfig", (app, html) => {
   const list = barActors()
   const group = document.createElement("div")
   group.className = "form-group pb-cb-pick"
-  group.innerHTML = `<label>Character</label><div class="form-fields"><select name="flags.${MOD}.${FLAG}"><option value="">—</option>${
+  group.innerHTML = `<label>Character</label><div class="form-fields"><select name="flags.${MOD}.${FLAG}"><option value="">None</option>${
     list.map(a => `<option value="${a.id}"${a.id === saved ? " selected" : ""}>${esc(a.name)}</option>`).join("")
   }</select></div><p class="hint">${list.length ? "Running this macro shows this character's bar in place of the macro boxes." : "You don't own a character yet."}</p>`
   type.closest(".form-group")?.after(group)
@@ -63,7 +63,7 @@ Hooks.on("renderMacroConfig", (app, html) => {
     const on = !!type.selectedOptions[0]?.dataset.pbChar
     group.hidden = !on
     if (command) command.hidden = on
-    if (!on) pick.value = ""               // saved as "no character" — the flag clears
+    if (!on) pick.value = ""               // saved as "no character", the flag clears
     else if (!pick.value && list.length === 1) pick.value = list[0].id
   }
   if (saved) type.selectedIndex = [...type.options].indexOf(opt)
@@ -122,7 +122,7 @@ function paint(el = hotbar()) {
   if (!actor?.isOwner) { if (current) { current = null; remember() } el.classList.remove(OPEN); return }
   closeRealm(el)
   el.querySelector("#action-bar")?.insertAdjacentHTML("afterend", barHtml(barView(actor)))
-  el.insertAdjacentHTML("afterbegin", '<button type="button" class="pb-cb-back" data-tooltip="Back to the macros" aria-label="Back to the macros"><span>BACK</span></button>')
+  el.insertAdjacentHTML("afterbegin", '<button type="button" class="pb-cb-back" data-tooltip="Back" data-tooltip-class="pb-cb-tip" aria-label="Back to the macros"><span>BACK</span></button>')
   el.classList.add(OPEN)
   el.querySelector(".pb-cb-back")?.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); closeBar() })
   wire(el.querySelector(".pb-cb-bar"), actor)
@@ -167,7 +167,7 @@ async function choose(actor, kind, title, currentId) {
       || a.name.localeCompare(b.name))
   if (!items.length) { notify(kind === "weapon" ? `${actor.name} has no weapons.` : `${actor.name} has nothing to put here.`, "info"); return null }
   const lab = i => i.type === "spell" ? `${i.name} (${Number(i.system?.level) ? `level ${i.system.level}` : "cantrip"})` : i.name
-  const content = `<div class="form-group"><label>${kind === "weapon" ? "Weapon" : "Spell, feature or item"}</label><div class="form-fields"><select name="v"><option value="">— empty —</option>${
+  const content = `<div class="form-group"><label>${kind === "weapon" ? "Weapon" : "Spell, feature or item"}</label><div class="form-fields"><select name="v"><option value="">Empty</option>${
     items.map(i => `<option value="${i.id}"${i.id === currentId ? " selected" : ""}>${esc(lab(i))}</option>`).join("")}</select></div></div>`
   return D.prompt({
     window: { title, icon: "fa-solid fa-hand-pointer" }, content, rejectClose: false, position: { width: 360 },
@@ -198,7 +198,7 @@ function wire(bar, actor) {
   const pickFor = async (slot, i) => {
     const s = saved(), cur = slot === "pin" ? s.pins[i] : s[slot]
     const title = slot === "primary" ? "Weapon" : slot === "secondary" ? "Spare weapon" : `Box ${i + 1}`
-    const id = await choose(actor, slot === "pin" ? "any" : "weapon", `${actor.name} — ${title}`, cur)
+    const id = await choose(actor, slot === "pin" ? "any" : "weapon", `${actor.name}: ${title}`, cur)
     if (id !== null && id !== undefined) await put(slot, i, id)
   }
 
