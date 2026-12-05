@@ -18,6 +18,10 @@
 //    dragging an item from the sheet onto a box puts it there.
 //  • art: double-click opens the sheet. Health: click and type (12, +4, -3).
 //  • Back sits where the menu + mute buttons were and returns the normal macros.
+//  • when a session of one of your campaigns starts (RealmScreen's roster, your private slice),
+//    the bar opens by itself on the character you play there: the campaign's party group member
+//    you own, else your name on its party list, else your assigned character. Once per session
+//    per browser tab: Back after that stays Back.
 //
 // Native-first like realm-menu.js: Foundry's own hotbar stays; its stock parts are only hidden.
 // The macro stays a plain chat macro carrying flags.pendant-bridge.character, the "Character"
@@ -25,8 +29,10 @@
 // Checked against Foundry v14.368 (Hotbar, MacroConfig, Macro#execute) and dnd5e 6.0.5.
 // ──────────────────────────────────────────────────────────────
 
-import { MOD, NOT_USABLE, FACES, SKILLS, ABILITIES, savedBar, barView, barHtml, outView, outHtml, parseRef, parseHp, inFight, esc, signed } from "./character-bar-model.js"
+import { MOD, NOT_USABLE, FACES, SKILLS, ABILITIES, savedBar, barView, barHtml, outView, outHtml, parseRef, parseHp, inFight, esc, signed, sessionActor, mySession } from "./character-bar-model.js"
 import { closeRealm } from "./realm-menu.js"
+import { mySlice, onSlice } from "./private.js"
+import { groupMemberActors, OWNER } from "./campaign-page.js"
 
 const OPEN = "pb-char-open"
 const FLAG = "character"          // macro flag: the actor id
@@ -108,7 +114,37 @@ Hooks.once("ready", () => {
     const id = localStorage.getItem(memKey())
     if (id && game.actors?.get(id)?.isOwner) { current = id; followCombat(true); paint() }
   } catch {}
+  onSessionStart()
+  onSlice(onSessionStart)
 })
+
+// ── A session starts: open the bar on the character you play in that campaign ──
+const sesKey = () => `${MOD}.charBarSession.${game.user?.id}`
+function onSessionStart() {
+  if (!game.user || game.user.isGM) return
+  const slice = mySlice()
+  const cid = mySession(slice?.roster)
+  let seen = null
+  try { seen = sessionStorage.getItem(sesKey()) } catch {}
+  if (!cid) { if (seen) try { sessionStorage.removeItem(sesKey()) } catch {} ; return }
+  if (seen === cid) return                       // already opened for this session (a reload, or they pressed Back)
+  try { sessionStorage.setItem(sesKey(), cid) } catch {}
+  const page = slice?.pages?.[cid]
+  const uid = game.user.id
+  const owned = (game.actors?.contents ?? []).filter(a => a.type === "character" && Number(a.ownership?.[uid]) >= OWNER)
+  const group = page?.group?.actorId ? game.actors?.get(page.group.actorId) : null
+  const id = sessionActor({
+    owned: owned.map(a => ({ id: a.id, name: a.name })),
+    groupIds: groupMemberActors(group).map(a => a.id),
+    partyNames: (page?.overview?.party ?? []).map(c => c?.name),
+    assignedId: game.user.character?.id ?? null,
+  })
+  if (!id || current === id) return
+  current = id
+  followCombat(true)
+  remember()
+  paint()
+}
 
 /** Show this actor's bar (running the same macro again closes it). */
 export function openBar(actorId) {

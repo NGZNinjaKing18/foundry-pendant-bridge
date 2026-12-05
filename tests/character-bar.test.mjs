@@ -145,3 +145,18 @@ test("in a fight = a started combat with this actor in it", () => {
   assert.equal(inFight("A1", [c(true, ["B"])]), false)
   assert.equal(inFight("A1", []), false)
 })
+
+test("session start: the party group's member, then the party list, then the assigned character", async () => {
+  const { sessionActor, mySession } = await import("../scripts/character-bar-model.js")
+  const owned = [{ id: "a", name: "Ayla" }, { id: "b", name: "Bram" }, { id: "c", name: "Cora" }]
+  assert.equal(sessionActor({ owned, groupIds: ["x", "b"], partyNames: ["Ayla"], assignedId: "a" }), "b")
+  assert.equal(sessionActor({ owned, groupIds: ["a", "b"], assignedId: "a" }), "a")       // several fit → assigned
+  assert.equal(sessionActor({ owned, partyNames: [" cora "], assignedId: "a" }), "c")
+  assert.equal(sessionActor({ owned, assignedId: "a" }), "a")
+  assert.equal(sessionActor({ owned, assignedId: "z" }), null)                            // not theirs
+  assert.equal(sessionActor({ owned: [] , groupIds: ["a"] }), null)
+  assert.equal(mySession({ active: { id: "c1" } }), "c1")
+  assert.equal(mySession({ active: { id: "_other" } }), null)
+  assert.equal(mySession({ active: null }), null)
+  assert.equal(mySession(null), null)
+})

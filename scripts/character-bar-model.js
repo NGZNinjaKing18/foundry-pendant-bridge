@@ -237,3 +237,25 @@ export function outHtml(v) {
   </div>
 </div>`
 }
+
+// ── Session start: which of my characters plays this campaign ───────────────
+/**
+ * The character a player plays in a campaign, from the actors they own:
+ *  1. a member of the campaign's linked party group, 2. a name on the campaign's party list,
+ *  3. their assigned Foundry character. Where several fit, the assigned one wins.
+ * owned = [{ id, name }] (this user's own characters). → an id or null.
+ */
+export function sessionActor({ owned = [], groupIds = [], partyNames = [], assignedId = null } = {}) {
+  const pick = (list) => (list.length ? (list.find(a => a.id === assignedId) || list[0]).id : null)
+  const low = (s) => String(s ?? "").trim().toLowerCase()
+  const names = new Set(partyNames.map(low).filter(Boolean))
+  return pick(owned.filter(a => groupIds.includes(a.id)))
+    ?? pick(owned.filter(a => names.has(low(a.name))))
+    ?? (owned.some(a => a.id === assignedId) ? assignedId : null)
+}
+
+/** The running session this player is in, from their roster slice (another campaign's = none). */
+export function mySession(roster) {
+  const a = roster?.active
+  return a && a.id && a.id !== "_other" ? String(a.id) : null
+}
