@@ -93,6 +93,9 @@ export function passMsg(type, data, userId) {
 }
 setOpPasser(passMsg)
 export function relay(type, data) { sendOp(type, data); return true }
+/** The main menu's Play on a campaign night: ask RealmScreen to start that campaign's session (quietly — everyone
+ *  pressing Play asks, the first one starts it, and a player not in the campaign just goes in). */
+export function askMenuStart(campaignId) { if (campaignId) sendOp("campaign.start", { campaignId, menu: true }) }
 
 function askStart(campaign) {
   sendOp("campaign.start", { campaignId: campaign.id })

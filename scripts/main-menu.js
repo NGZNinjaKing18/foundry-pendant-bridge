@@ -9,6 +9,8 @@
 // the GM's chosen faintness (default 90 % see-through) until hovered, and fades back slowly.
 //
 // Effects: drifting fog, rain, and the sun and moons lighting the menu on the world planet's own cycles (sped up by the GM).
+// Dressing: ornaments on buttons and words, an engraved frame + vignette, layers that follow the mouse,
+// the view leaning toward the hovered button, and a way out after Play (fade / zoom / fog).
 // Buttons: Play (into the world) · Settings (Foundry's own settings window) · Bypass (DM only:
 // this account skips the menu from now on — "Skip the main menu" in Configure Settings turns it
 // back) · My character · Calendar · Web link · Log out.
@@ -16,8 +18,9 @@
 // Model: scripts/main-menu-model.js (a copy of pendant-home src/shared/mainMenu.mjs).
 // ──────────────────────────────────────────────────────────────
 
-import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, GM_ONLY_ACTIONS } from "./main-menu-model.js"
+import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, textWords, textCss, GM_ONLY_ACTIONS, buttonDecoStyle, buttonDecoSides, textDecoStyle, startFrame, startReact, leaveMenu, startSounds, onlineRows, lockAt, clockLabel } from "./main-menu-model.js"
 import { openCalendar } from "./calendar.js"
+import { askMenuStart } from "./campaigns.js"
 
 const MOD = "pendant-bridge"
 const ROOT = "pb-main-menu"
@@ -30,9 +33,27 @@ const FONT_FILES = {
 
 let shownId = null      // the menu on screen, or null
 let ticker = null
+let textTimer = null   // the live note (next session / last time) kept current
 let stopFx = null      // the running fog / rain / sun-and-moon light
+let stopDress = null   // the frame + the mouse reactions
+let shownMenu = null   // the menu object on screen
+let leaving = false
+let userHook = null    // the Players-here words, redrawn when someone logs in or out
+let lockNow = null     // the shown menu's lock (a campaign night before its start time), or null
 
 const cfg = () => { try { return normalizeMenus(game.settings.get(MOD, "mainMenu")) } catch { return normalizeMenus(null) } }
+const openKey = () => { try { return String(game.settings.get(MOD, "mainMenuOpen") || "") } catch { return "" } }
+/** The lock on `menu` right now: only the menu a locked time window is showing. The DM opening it early saves this
+ *  night's key, so next week it locks again. → null or { …lockAt, locked, early } */
+function lockFor(menu, c) {
+  const lk = lockAt(c)
+  if (!lk || !menu) return null
+  const t = c.times.find(x => x.id === lk.time)
+  if (!t || t.menu !== menu.id) return null
+  const early = lk.locked && openKey() === lk.key
+  return { ...lk, early, locked: lk.locked && !early }
+}
+const lockSig = (lk) => (lk ? `${lk.key}|${lk.locked}|${lk.early}` : "")
 const skipping = () => { try { return !!game.settings.get(MOD, "mainMenuSkip") } catch { return false } }
 
 /** Fonts: one @font-face per font, from the module's own assets. */
@@ -58,7 +79,19 @@ function openSettings() {
 
 async function run(btn) {
   switch (btn.action) {
-    case "play": return closeMainMenu()
+    case "play": {
+      if (lockNow?.locked && !game.user?.isGM) {
+        ui.notifications?.info(`The table opens at ${clockLabel(lockNow.unlockMin)}.`)
+        return
+      }
+      if (leaving) return
+      if (lockNow?.campaign) { try { askMenuStart(lockNow.campaign) } catch (e) { console.warn("[pendant-bridge] main menu: start session", e) } }
+      leaving = true
+      const root = document.getElementById(ROOT), stage = root?.querySelector(".pbm-stage")
+      try { if (root && stage && shownMenu) await leaveMenu(root, stage, shownMenu) } catch (e) { console.warn("[pendant-bridge] main menu: leave", e) }
+      leaving = false
+      return closeMainMenu()
+    }
     case "settings": return openSettings()
     case "bypass":
       if (!game.user?.isGM) return
@@ -81,6 +114,7 @@ async function run(btn) {
 function layerEl(l, z) {
   const outer = document.createElement("div")
   outer.className = "pbm-layer"
+  outer.dataset.layer = l.id
   Object.assign(outer.style, { left: `${l.x}%`, top: `${l.y}%`, width: `${l.w}%`, zIndex: String(z), opacity: String(l.o / 100) })
   if (l.r) outer.style.transform = `rotate(${l.r}deg)`
   const enter = document.createElement("div"); enter.className = "pbm-enter"
@@ -114,6 +148,9 @@ function buttonsEl(b) {
   nav.style.setProperty("--pbm-size", `${b.size}cqh`)
   nav.style.setProperty("--pbm-color", b.color)
   nav.style.setProperty("--pbm-hover", b.hover)
+  nav.style.setProperty("--pbm-glow", String(b.glow / 100))
+  if (b.deco !== "none") nav.classList.add(`pbm-deco-${b.deco}`)
+  if (b.decoAlways) nav.classList.add("pbm-deco-always")
   for (const item of b.items) {
     if (GM_ONLY_ACTIONS.has(item.action) && !game.user?.isGM) continue
     if (item.action === "link" && !item.href) continue
@@ -121,10 +158,90 @@ function buttonsEl(b) {
     el.type = "button"
     el.className = "pbm-button"
     el.textContent = item.label
+    for (const side of buttonDecoSides(b)) {
+      const d = document.createElement("span")
+      d.className = "pbm-deco"
+      Object.assign(d.style, buttonDecoStyle(b, side))
+      el.appendChild(d)
+    }
+    if (item.size !== 100) el.style.fontSize = `calc(var(--pbm-size) * ${item.size / 100})`
     el.addEventListener("click", (e) => { e.preventDefault(); run(item) })
     nav.appendChild(el)
+    // A campaign night before its start: Play is shut, with when it opens under it (the DM can still press it).
+    if (item.action === "play" && lockNow?.locked) {
+      el.classList.add("pbm-locked")
+      if (!game.user?.isGM) el.setAttribute("aria-disabled", "true")
+      const line = document.createElement("div")
+      line.className = "pbm-lockline"
+      line.innerHTML = `<i class="fa-solid fa-lock"></i> <span></span>`
+      line.querySelector("span").textContent = `Opens at ${clockLabel(lockNow.unlockMin)}`
+      nav.appendChild(line)
+    }
   }
   return nav
+}
+
+/** Words on the menu. Next / last notes fill from c.live and refresh every half minute. */
+function textsEl(menu, c, stage, z) {
+  const out = []
+  menu.texts.forEach((t, i) => {
+    const el = document.createElement("div")
+    el.className = "pbm-text"
+    Object.assign(el.style, textCss(t, fontStack(t.font)), { zIndex: String(z + i) })
+    const words = document.createElement("span")
+    el.appendChild(words)
+    const ds = textDecoStyle(t)
+    if (ds) { const d = document.createElement("span"); Object.assign(d.style, ds); el.appendChild(d) }
+    const still = matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    if (!still && typeof el.animate === "function") {
+      const ef = entryFrames(t)
+      if (ef) el.animate(ef, { duration: t.enter.dur * 1000, delay: t.enter.delay * 1000, easing: "cubic-bezier(.2,.7,.2,1)", fill: "backwards" })
+    }
+    stage.appendChild(el)
+    out.push({ el, t, words })
+  })
+  const players = () => (game.users?.contents || [...(game.users || [])]).filter(u => u.active)
+    .map(u => ({ name: u.name, color: u.color?.css || String(u.color || ""), gm: !!u.isGM }))
+  const justify = { left: "flex-start", center: "center", right: "flex-end" }
+  const fillAll = () => {
+    for (const { el, t, words } of out) {
+      if (t.fill === "online") {
+        const { head, rows } = onlineRows(t, players())
+        words.replaceChildren()
+        if (head) { const h = document.createElement("div"); h.className = "pbm-head"; h.textContent = head; words.appendChild(h) }
+        for (const r of rows) {
+          const row = document.createElement("div"); row.className = "pbm-row"; row.style.justifyContent = justify[t.align]
+          const dot = document.createElement("i"); dot.className = "pbm-dot"; dot.style.background = r.color; dot.style.boxShadow = `0 0 .5em ${r.color}`
+          const name = document.createElement("span"); name.textContent = r.name + (r.gm ? " · DM" : "")
+          row.append(dot, name); words.appendChild(row)
+        }
+        words.style.display = "block"
+        el.style.display = rows.length ? "" : "none"
+        continue
+      }
+      const w = textWords(t, c.live, Date.now(), c.tz); words.textContent = w; el.style.display = w ? "" : "none"
+    }
+  }
+  fillAll()
+  clearInterval(textTimer)
+  if (out.some(x => x.t.fill !== "none")) textTimer = setInterval(fillAll, 30_000)
+  if (userHook != null) { Hooks.off("userConnected", userHook); userHook = null }
+  if (out.some(x => x.t.fill === "online")) userHook = Hooks.on("userConnected", () => setTimeout(fillAll, 50))
+}
+
+/** Click areas: invisible boxes over the art that do what a button does. */
+function spotsEl(menu, stage, z) {
+  for (const sp of menu.spots) {
+    if (GM_ONLY_ACTIONS.has(sp.action) && !game.user?.isGM) continue
+    if (sp.action === "link" && !sp.href) continue
+    const el = document.createElement("button")
+    el.type = "button"
+    el.className = "pbm-spot" + (sp.glow ? " pbm-glow" : "")
+    Object.assign(el.style, { left: `${sp.x}%`, top: `${sp.y}%`, width: `${sp.w}%`, height: `${sp.h}%`, zIndex: String(z) })
+    if (sp.label) { el.title = sp.label; el.setAttribute("aria-label", sp.label) }
+    el.addEventListener("click", (e) => { e.preventDefault(); run(sp) })
+    stage.appendChild(el)
+  }
 }
 
 function draw(menu, c) {
@@ -144,22 +261,93 @@ function draw(menu, c) {
     root.style.zIndex = /^-?\d+$/.test(cs.zIndex) ? cs.zIndex : "auto"
   }
   stopFx?.(); stopFx = null
+  stopDress?.(); stopDress = null
   root.replaceChildren()
+  root.style.opacity = ""; root.style.pointerEvents = ""
   root.style.setProperty("--pbm-bg", menu.bg)
   document.body.style.setProperty("--pbm-idle", String(c.bar.idle / 100))
   document.body.style.setProperty("--pbm-fade", `${c.bar.fade}s`)
   const stage = document.createElement("div")
   stage.className = "pbm-stage"
-  menu.layers.forEach((l, i) => stage.appendChild(layerEl(l, i + 1)))
+  const layerEls = menu.layers.map((l, i) => { const el = layerEl(l, i + 1); stage.appendChild(el); return { el, depth: l.depth } })
   // Fog, rain and the light cycles (sun + each moon, from RealmScreen's planet, baked into c.sky): over the
   // pictures, under the buttons. The same code draws them on RealmScreen's Main menu page.
   try { stopFx = startEffects(stage, menu, c.sky, menu.layers.length + 1) } catch (e) { console.warn("[pendant-bridge] main menu effects", e) }
+  textsEl(menu, c, stage, menu.layers.length + 10)
+  spotsEl(menu, stage, menu.layers.length + 40)
+  lockNow = lockFor(menu, c)
   const nav = buttonsEl(menu.buttons)
-  nav.style.zIndex = String(menu.layers.length + 10)
+  nav.style.zIndex = String(menu.layers.length + 50)
   stage.appendChild(nav)
   root.appendChild(stage)
+  // The DM's lock: shut until the campaign's start time; pressing it opens Play for everyone now (and back).
+  if (game.user?.isGM && lockNow && (lockNow.locked || lockNow.early)) {
+    const b = document.createElement("button")
+    b.type = "button"
+    b.className = "pbm-lockbtn" + (lockNow.early ? " is-open" : "")
+    const label = lockNow.early ? `Opened early. Lock it again until ${clockLabel(lockNow.unlockMin)}` : `Locked until ${clockLabel(lockNow.unlockMin)}. Open Play for everyone now`
+    b.title = label; b.setAttribute("aria-label", label)
+    b.innerHTML = `<i class="fa-solid ${lockNow.early ? "fa-lock-open" : "fa-lock"}"></i>`
+    b.style.zIndex = String(menu.layers.length + 70)
+    b.addEventListener("click", async (e) => {
+      e.preventDefault()
+      const key = lockNow?.key
+      if (!key) return
+      try { await game.settings.set(MOD, "mainMenuOpen", lockNow.early ? "" : key) } catch (err) { console.warn("[pendant-bridge] main menu: lock", err) }
+    })
+    stage.appendChild(b)
+  }
+  // The frame over the art (under the words), and the menu answering the mouse.
+  try {
+    const stopFrame = startFrame(stage, menu, menu.layers.length + 6)
+    const stopReact = startReact(stage, menu, { layers: layerEls, buttons: [...nav.querySelectorAll(".pbm-button")], z: menu.layers.length + 8 })
+    const uiVolume = () => { try { const v = Number(game.settings.get("core", "globalInterfaceVolume")); return Number.isFinite(v) ? v : 1 } catch { return 1 } }
+    const stopSounds = startSounds(menu, [...nav.querySelectorAll(".pbm-button"), ...stage.querySelectorAll(".pbm-spot")], { volume: uiVolume })
+    stopDress = () => { stopFrame(); stopReact(); stopSounds() }
+  } catch (e) { console.warn("[pendant-bridge] main menu dressing", e) }
+  shownMenu = menu
   document.body.classList.add("pb-menu-on")
   shownId = menu.id
+  try { playMusic(menu.music) } catch (e) { console.warn("[pendant-bridge] main menu music", e) }
+}
+
+// ── music: one track per menu, faded in; scaled by the player's own Foundry music volume ──
+let tune = null   // { src, el, fade }
+const musicVolume = () => { try { const v = Number(game.settings.get("core", "globalPlaylistVolume")); return Number.isFinite(v) ? v : 1 } catch { return 1 } }
+function fadeTo(t, to, secs, done) {
+  clearInterval(t.fade)
+  const from = t.el.volume, start = performance.now(), ms = Math.max(1, secs * 1000)
+  t.fade = setInterval(() => {
+    const k = Math.min(1, (performance.now() - start) / ms)
+    t.el.volume = Math.max(0, Math.min(1, from + (to - from) * k))
+    if (k >= 1) { clearInterval(t.fade); done?.() }
+  }, 50)
+}
+function playMusic(mu) {
+  if (!mu?.src) return stopMusic()
+  const target = Math.max(0, Math.min(1, (mu.volume / 100) * musicVolume()))
+  if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; fadeTo(tune, target, 1); return }   // same track: keep playing
+  stopMusic()
+  const el = new Audio(mu.src)
+  el.loop = mu.loop; el.volume = 0; el.preload = "auto"
+  const t = tune = { src: mu.src, el, fade: null }
+  const start = () => {
+    if (tune !== t) return
+    el.play().then(() => { off(); fadeTo(t, target, mu.fade) }).catch(() => { /* waits for a click or key */ })
+  }
+  // Browsers only start sound after the player has clicked or pressed a key on the page.
+  const off = () => { document.removeEventListener("pointerdown", start, true); document.removeEventListener("keydown", start, true) }
+  t.off = off
+  document.addEventListener("pointerdown", start, true)
+  document.addEventListener("keydown", start, true)
+  start()
+}
+function stopMusic(secs = 1.5) {
+  const t = tune
+  tune = null
+  if (!t) return
+  t.off?.()
+  fadeTo(t, 0, secs, () => { t.el.pause(); t.el.removeAttribute("src"); t.el.load() })
 }
 
 // ── show / close ──────────────────────────────────────────────
@@ -173,16 +361,21 @@ export function showMainMenu(id = null) {
   clearInterval(ticker)
   // A time window opening or closing swaps the menu under you.
   if (!id) ticker = setInterval(() => {
-    const now = menuAt(cfg())
+    const c2 = cfg(), now = menuAt(c2)
     if (!now) closeMainMenu()
-    else if (now.id !== shownId) draw(now, cfg())
+    else if (now.id !== shownId || lockSig(lockFor(now, c2)) !== lockSig(lockNow)) draw(now, c2)   // a new menu, or the lock opening at its time
   }, 30_000)
   return true
 }
 
 export function closeMainMenu() {
   clearInterval(ticker); ticker = null
+  clearInterval(textTimer); textTimer = null
   stopFx?.(); stopFx = null
+  stopDress?.(); stopDress = null
+  if (userHook != null) { Hooks.off("userConnected", userHook); userHook = null }
+  shownMenu = null
+  stopMusic()
   shownId = null
   document.getElementById(ROOT)?.remove()
   document.body.classList.remove("pb-menu-on")
@@ -212,6 +405,11 @@ Hooks.once("init", () => {
   })
   // Per account where Foundry can (V13+), per browser before that.
   const userScope = (game.release?.generation || 0) >= 13
+  // The DM opening a locked campaign night early: this night's key (scripts/main-menu-model.js lockAt).
+  game.settings.register(MOD, "mainMenuOpen", {
+    scope: "world", config: false, type: String, default: "",
+    onChange: () => { if (mainMenuShowing()) { const c = cfg(); const now = shownMenu && c.menus.find(m => m.id === shownMenu.id); if (now) draw(now, c) } },
+  })
   game.settings.register(MOD, "mainMenuSkip", {
     name: "Skip the main menu",
     hint: "Go straight into the world after logging in, without RealmScreen's main menu.",

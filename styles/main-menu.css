@@ -12,12 +12,42 @@
 #pb-main-menu .pbm-buttons.pbm-left { translate: 0 -50%; align-items: flex-start; }
 #pb-main-menu .pbm-buttons.pbm-center { align-items: center; }
 #pb-main-menu .pbm-buttons.pbm-right { translate: -100% -50%; align-items: flex-end; }
-#pb-main-menu .pbm-button { all: unset; cursor: pointer; font: inherit; font-size: var(--pbm-size, 4cqh); line-height: 1.1; color: var(--pbm-color, #f2f2f2);
+#pb-main-menu .pbm-button { all: unset; position: relative; cursor: pointer; font: inherit; font-size: var(--pbm-size, 4cqh); line-height: 1.1; color: var(--pbm-color, #f2f2f2);
   white-space: nowrap; transition: color .25s ease, transform .25s ease; }
 #pb-main-menu .pbm-shadow .pbm-button { text-shadow: 0 0 .5em rgba(0, 0, 0, .55), 0 .06em .12em rgba(0, 0, 0, .6); }
-#pb-main-menu .pbm-button:hover, #pb-main-menu .pbm-button:focus-visible { color: var(--pbm-hover, #fff); transform: scale(1.04); }
+#pb-main-menu .pbm-button:hover, #pb-main-menu .pbm-button:focus-visible { color: var(--pbm-hover, #fff); transform: scale(1.04);
+  text-shadow: 0 0 calc(.9em * var(--pbm-glow, 0)) color-mix(in srgb, var(--pbm-hover, #fff) calc(var(--pbm-glow, 0) * 90%), transparent), 0 0 .5em rgba(0, 0, 0, .55); }
+
+/* ornaments: shown on the hovered button (or dim on all of them) */
+#pb-main-menu .pbm-deco { opacity: 0; transition: opacity .35s ease, transform .45s cubic-bezier(.2, .7, .2, 1); }
+#pb-main-menu .pbm-deco-always .pbm-deco { opacity: .4; }
+#pb-main-menu .pbm-button:hover .pbm-deco, #pb-main-menu .pbm-button:focus-visible .pbm-deco { opacity: 1; }
+#pb-main-menu .pbm-deco-line .pbm-deco { transform: scaleX(0); }
+#pb-main-menu .pbm-deco-line.pbm-deco-always .pbm-deco { transform: scaleX(.6); }
+#pb-main-menu .pbm-deco-line .pbm-button:hover .pbm-deco, #pb-main-menu .pbm-deco-line .pbm-button:focus-visible .pbm-deco { transform: scaleX(1); }
+#pb-main-menu .pbm-deco-diamond .pbm-deco { transform: scale(.4); }
+#pb-main-menu .pbm-deco-diamond .pbm-button:hover .pbm-deco, #pb-main-menu .pbm-deco-diamond .pbm-button:focus-visible .pbm-deco { transform: scale(1); }
 
 /* everything of Foundry's hidden but the hotbar */
 body.pb-menu-on #interface { visibility: hidden; }
 body.pb-menu-on #hotbar { visibility: visible; opacity: var(--pbm-idle, .1); transition: opacity var(--pbm-fade, 2s) ease; }
 body.pb-menu-on #hotbar:hover, body.pb-menu-on #hotbar:focus-within { opacity: 1; transition-duration: .2s; }
+
+/* words, click areas */
+#pb-main-menu .pbm-text { position: absolute; pointer-events: none; user-select: none; }
+#pb-main-menu .pbm-spot { all: unset; position: absolute; cursor: pointer; border-radius: 1.2cqh; transition: box-shadow .3s ease, background .3s ease; }
+#pb-main-menu .pbm-spot.pbm-glow:hover, #pb-main-menu .pbm-spot.pbm-glow:focus-visible { background: radial-gradient(closest-side, rgba(255, 236, 190, .16), transparent); box-shadow: 0 0 2.5cqh rgba(255, 214, 140, .35); }
+
+/* a campaign night before its start: Play shut, the time it opens under it; the DM's lock button */
+#pb-main-menu .pbm-button.pbm-locked { opacity: .45; cursor: not-allowed; }
+#pb-main-menu .pbm-button.pbm-locked:hover { transform: none; color: var(--pbm-color, #f2f2f2); }
+#pb-main-menu .pbm-lockline { font-size: calc(var(--pbm-size) * .42); letter-spacing: .12em; opacity: .7; color: var(--pbm-color, #f2f2f2); margin-top: calc(var(--pbm-size) * -.35); }
+#pb-main-menu .pbm-lockbtn { all: unset; position: absolute; right: 4.5cqh; top: 4.5cqh; width: 5cqh; height: 5cqh; display: grid; place-items: center; cursor: pointer;
+  font-size: 2.2cqh; color: #f2efe8; background: rgba(10, 12, 16, .45); border: 1px solid rgba(242, 239, 232, .35); border-radius: .6cqh; transition: background .2s ease, border-color .2s ease; }
+#pb-main-menu .pbm-lockbtn:hover, #pb-main-menu .pbm-lockbtn:focus-visible { background: rgba(10, 12, 16, .7); border-color: rgba(242, 239, 232, .7); }
+#pb-main-menu .pbm-lockbtn.is-open { color: #cfe6c8; }
+
+/* words: the accounts logged in right now */
+#pb-main-menu .pbm-text .pbm-head { margin-bottom: .35em; }
+#pb-main-menu .pbm-text .pbm-row { display: flex; align-items: center; gap: .5em; }
+#pb-main-menu .pbm-text .pbm-dot { display: inline-block; width: .45em; height: .45em; border-radius: 50%; flex: none; }

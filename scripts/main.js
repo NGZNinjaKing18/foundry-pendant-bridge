@@ -1531,6 +1531,8 @@ function sortInventory() {
       id: f.id, name: f.name, type: f.type,
       parent: f.folder?.id || null,
       color: f.color ?? null, sorting: f.sorting || "a", sort: f.sort ?? 0,
+      // the Scenes sidebar upgrade's own folder settings (scene-dir.js): fast folder + Show as pictures / Coloured bar
+      ...(f.type === "Scene" ? { fast: f.flags?.[MOD]?.fast ?? null, dir: f.flags?.[MOD]?.dir ?? null } : {}),
     }))
   const actors = game.actors.map(a => {
     const d = a.system?.details || {}
@@ -1592,8 +1594,12 @@ function sortInventory() {
     try { darkness = typeof s.darkness === "number" ? Math.round(s.darkness * 100) : null } catch {}
     let tags = []
     try { tags = s.getFlag(MOD, "tags") || [] } catch {}
+    let place = null
+    try { place = s.getFlag(MOD, "place") || null } catch {}
+    let journal = false
+    try { journal = !!s.journal } catch {}
     return {
-      id: s.id, name: s.name, folder: s.folder?.id || null,
+      id: s.id, name: s.name, folder: s.folder?.id || null, sort: s.sort ?? 0, place, journal,
       active: !!s.active, navigation: !!s.navigation,
       thumb: resolveImg(s.thumb || sceneBg(s)),
       // resolved like `thumb`, so the app can show the full map and not just the tile
@@ -1606,7 +1612,11 @@ function sortInventory() {
     }
   })
   const maxDepth = Number(CONST?.FOLDER_MAX_DEPTH) || 3
-  return { folders, actors, scenes, maxDepth }
+  // This account's pinned scenes and recent scenes (scene-dir.js's strip), for RealmScreen's copy of the tab.
+  let pins = [], recent = []
+  try { const v = game.user?.getFlag?.(MOD, "scenePins"); if (Array.isArray(v)) pins = v } catch {}
+  try { const v = game.settings.get(MOD, "sceneRecent"); if (Array.isArray(v)) recent = v } catch {}
+  return { folders, actors, scenes, maxDepth, sceneDir: { pins, recent } }
 }
 
 /**
@@ -3498,6 +3508,184 @@ async function handleCommand(msg) {
       return bridge.reply(msg.reqId, { type: "scene.activated", id: scene.id })
     }
 
+    // ── RealmScreen Scenes page: Foundry's own right-click actions on a scene ──
+    // View (this GM client only), Show/Hide in Navigation, Configure (opens the
+    // scene's sheet on this GM screen), Duplicate, Delete.
+    case "scene.view": {
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      await scene.view()
+      return bridge.reply(msg.reqId, { type: "scene.viewed", id: scene.id })
+    }
+    case "scene.nav": {
+      if (!game.user?.isGM) throw new Error("Only the GM can change the navigation bar")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      await scene.update({ navigation: !!msg.on })
+      return bridge.reply(msg.reqId, { type: "scene.navd", id: scene.id, navigation: !!scene.navigation })
+    }
+    case "scene.configure": {
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      await scene.sheet.render(true)
+      return bridge.reply(msg.reqId, { type: "scene.configured", id: scene.id })
+    }
+    case "scene.duplicate": {
+      if (!game.user?.isGM) throw new Error("Only the GM can duplicate scenes")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      const name = game.i18n?.format?.("DOCUMENT.CopyOf", { name: scene.name })
+      const copy = await scene.clone({ name: name && !name.includes("DOCUMENT.") ? name : `${scene.name} (Copy)`, active: false }, { save: true })
+      return bridge.reply(msg.reqId, { type: "scene.duplicated", id: copy?.id || null, name: copy?.name || null })
+    }
+    case "scene.delete": {
+      if (!game.user?.isGM) throw new Error("Only the GM can delete scenes")
+      const ids = (Array.isArray(msg.ids) ? msg.ids : [msg.sceneId]).filter(id => game.scenes.get(id))
+      if (ids.length) await Scene.deleteDocuments(ids)
+      return bridge.reply(msg.reqId, { type: "scene.deleted", ids })
+    }
+    // The rest of Foundry's own scene right-click menu, run on this GM's screen.
+    case "scene.preload": {
+      if (!game.user?.isGM) throw new Error("Only the GM can preload scenes")
+      if (!game.scenes.get(msg.sceneId)) throw new Error("Scene not found: " + msg.sceneId)
+      await game.scenes.preload(msg.sceneId, { broadcast: true })
+      return bridge.reply(msg.reqId, { type: "scene.preloaded", id: msg.sceneId })
+    }
+    case "scene.thumb": {
+      if (!game.user?.isGM) throw new Error("Only the GM can make thumbnails")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      const { thumb } = await scene.createThumbnail({ level: scene._view }) ?? {}
+      if (thumb) await scene.update({ thumb }, { diff: false })
+      return bridge.reply(msg.reqId, { type: "scene.thumbed", id: scene.id, ok: !!thumb })
+    }
+    case "scene.export": {
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      await scene.exportToJSON()
+      return bridge.reply(msg.reqId, { type: "scene.exported", id: scene.id })
+    }
+    case "scene.import": {
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      scene.importFromJSONDialog()
+      return bridge.reply(msg.reqId, { type: "scene.importing", id: scene.id })
+    }
+    case "scene.notes": {
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene?.journal) throw new Error("This scene has no notes")
+      scene.journal.sheet?.render(true, { pageId: scene.journalEntryPage })
+      return bridge.reply(msg.reqId, { type: "scene.notesOpened", id: scene.id })
+    }
+    // ── Map editor (RealmScreen Scenes page › Edit map) ─────────
+    // scene.docs: everything placed on a scene, exactly as Foundry stores it (toObject), so the editor can
+    // change one field and send back only that — nothing it doesn't understand is ever lost.
+    case "scene.docs": {
+      if (!game.user?.isGM) throw new Error("Only the GM can edit maps")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      const raw = (col) => (col ? col.map(d => d.toObject()) : [])
+      const label = (o) => Object.entries(o || {}).map(([id, a]) => ({ id, label: game.i18n.localize(a?.label || id) }))
+      return bridge.reply(msg.reqId, {
+        type: "scene.docs", sceneId: scene.id, name: scene.name, origin: window.location.origin,
+        dimensions: sceneDimensions(scene), background: resolveImg(sceneBg(scene)),
+        grid: { type: scene.grid?.type ?? 1, size: scene.grid?.size ?? 100, distance: scene.grid?.distance ?? 5, units: scene.grid?.units ?? "ft" },
+        darkness: scene.environment?.darknessLevel ?? scene.darkness ?? 0,
+        walls: raw(scene.walls), lights: raw(scene.lights), sounds: raw(scene.sounds), regions: raw(scene.regions),
+        drawings: raw(scene.drawings), notes: raw(scene.notes), tiles: raw(scene.tiles),
+        tokens: scene.tokens.map(t => ({ _id: t.id, name: t.name || "", x: t.x, y: t.y, width: t.width, height: t.height,
+          rotation: t.rotation || 0, hidden: !!t.hidden, src: resolveImg(t.texture?.src || "") })),
+        lightAnimations: label(CONFIG.Canvas?.lightAnimations), darknessAnimations: label(CONFIG.Canvas?.darknessAnimations),
+      })
+    }
+    // scene.docs.apply: { sceneId, kind, delete:[ids], update:[{_id,...}], create:[data] } in that order, one kind.
+    // Creates keep a given _id (the editor's Undo of a delete brings the same document back).
+    case "scene.docs.apply": {
+      if (!game.user?.isGM) throw new Error("Only the GM can edit maps")
+      const KINDS = ["Wall", "AmbientLight", "AmbientSound", "Region", "Drawing", "Note", "Tile"]
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      const kind = String(msg.kind || "")
+      if (!KINDS.includes(kind)) throw new Error("Can't edit " + kind)
+      const out = { type: "scene.docs.applied", sceneId: scene.id, kind, created: [], updated: 0, deleted: 0 }
+      const del = (msg.delete || []).filter(id => scene.getEmbeddedDocument(kind, id))
+      if (del.length) { await scene.deleteEmbeddedDocuments(kind, del); out.deleted = del.length }
+      if (msg.update?.length) { const u = await scene.updateEmbeddedDocuments(kind, msg.update, { animate: false }); out.updated = u.length }
+      if (msg.create?.length) {
+        const data = msg.create.map(d => (kind === "Drawing" && !d.author ? { ...d, author: game.user.id } : d))
+        const made = await scene.createEmbeddedDocuments(kind, data, { keepId: data.some(d => d._id) })
+        out.created = made.map(d => d.toObject())
+      }
+      return bridge.reply(msg.reqId, out)
+    }
+    // scene.darkness: { sceneId, level 0..1 } — Foundry's Make Day / Make Night (animated like Foundry's).
+    case "scene.darkness": {
+      if (!game.user?.isGM) throw new Error("Only the GM can change the darkness")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      const level = Math.max(0, Math.min(1, Number(msg.level) || 0))
+      await scene.update({ "environment.darknessLevel": level }, { animateDarkness: msg.animate === false ? undefined : 10000 })
+      return bridge.reply(msg.reqId, { type: "scene.darknessSet", sceneId: scene.id, level })
+    }
+    case "folder.export": {
+      if (!game.user?.isGM) throw new Error("Only the GM can export folders")
+      const f = game.folders.get(msg.id)
+      if (!f || !SORT_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
+      f.exportDialog(null)
+      return bridge.reply(msg.reqId, { type: "folder.exporting", id: f.id })
+    }
+    // Scene folders: rename / recolour / sort mode; remove (contents move up) or delete with contents.
+    case "folder.update": {
+      if (!game.user?.isGM) throw new Error("Only the GM can edit folders")
+      const f = game.folders.get(msg.id)
+      if (!f || !SORT_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
+      const data = {}
+      if (typeof msg.name === "string" && msg.name.trim()) data.name = msg.name.trim()
+      if (msg.color !== undefined) data.color = msg.color || null
+      if (msg.sorting === "a" || msg.sorting === "m") data.sorting = msg.sorting
+      if (Object.keys(data).length) await f.update(data)
+      return bridge.reply(msg.reqId, { type: "folder.updated", id: f.id, name: f.name, color: f.color ?? null, sorting: f.sorting })
+    }
+    // The Scenes sidebar upgrade's switches, from RealmScreen: { id, fast: { on?, add?, remove? }, dir: { pictures?, bar? } }
+    case "folder.flags": {
+      if (!game.user?.isGM) throw new Error("Only the GM can edit folders")
+      const f = game.folders.get(msg.id)
+      if (!f || f.type !== "Scene") throw new Error("Folder not found: " + msg.id)
+      if (msg.fast) {
+        const cur = f.flags?.[MOD]?.fast || {}
+        let scenes = Array.isArray(cur.scenes) ? [...new Set(cur.scenes.map(String))] : []
+        if (msg.fast.add) for (const id of [].concat(msg.fast.add)) if (!scenes.includes(id)) scenes.push(String(id))
+        if (msg.fast.remove) { const out = new Set([].concat(msg.fast.remove).map(String)); scenes = scenes.filter(id => !out.has(id)) }
+        await f.setFlag(MOD, "fast", { on: msg.fast.on != null ? !!msg.fast.on : (!!cur.on || !!msg.fast.add), scenes })
+      }
+      if (msg.dir) {
+        const cur = f.flags?.[MOD]?.dir || {}
+        const next = { ...cur }
+        if (msg.dir.pictures != null) next.pictures = !!msg.dir.pictures
+        if (msg.dir.bar != null) next.bar = !!msg.dir.bar
+        await f.setFlag(MOD, "dir", next)
+      }
+      return bridge.reply(msg.reqId, { type: "folder.flagsSet", id: f.id, fast: f.flags?.[MOD]?.fast ?? null, dir: f.flags?.[MOD]?.dir ?? null })
+    }
+    // Pin / unpin a scene to the top of the Scenes sidebar (this account, as scene-dir.js's star does).
+    case "scene.pin": {
+      const id = String(msg.sceneId || "")
+      if (!game.scenes.get(id)) throw new Error("Scene not found: " + id)
+      const v = game.user?.getFlag?.(MOD, "scenePins")
+      const pins = Array.isArray(v) ? v : []
+      const next = msg.on ? (pins.includes(id) ? pins : [...pins, id]) : pins.filter(x => x !== id)
+      await game.user.setFlag(MOD, "scenePins", next)
+      return bridge.reply(msg.reqId, { type: "scene.pinned", pins: next })
+    }
+    case "folder.delete": {
+      if (!game.user?.isGM) throw new Error("Only the GM can delete folders")
+      const f = game.folders.get(msg.id)
+      if (!f || !SORT_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
+      const all = !!msg.contents
+      await f.delete({ deleteSubfolders: all, deleteContents: all })
+      return bridge.reply(msg.reqId, { type: "folder.deleted", id: msg.id })
+    }
+
     // ── Combat control ────────────────────────────────────────
     // Drive the encounter from the client. `combatId` is optional — defaults
     // to the active combat. `action`: next | previous | nextRound |
@@ -4117,6 +4305,11 @@ async function handleCommand(msg) {
       } else if (typeof msg.name === "string" && msg.name.trim()) await s.update({ name: msg.name.trim() })
       if (Array.isArray(msg.tags)) await s.setFlag(MOD, "tags", msg.tags.map(t => String(t).trim()).filter(Boolean))
       if (msg.fitView != null && !!s.getFlag(MOD, "fitView") !== !!msg.fitView) await s.setFlag(MOD, "fitView", !!msg.fitView)
+      // RealmScreen place this scene belongs to ({ id, name } of a Codex page), or null to unlink.
+      if (msg.place !== undefined) {
+        if (msg.place && msg.place.id) await s.setFlag(MOD, "place", { id: String(msg.place.id), name: String(msg.place.name || "") })
+        else await s.unsetFlag(MOD, "place")
+      }
       let tags = []
       try { tags = s.getFlag(MOD, "tags") || [] } catch {}
       return bridge.reply(msg.reqId, { type: "scene.updated", id: s.id, name: s.name, tags, ...(full ? { dimensions: sceneDimensions(s) } : {}) })
