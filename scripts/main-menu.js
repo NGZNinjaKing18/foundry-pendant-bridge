@@ -153,7 +153,7 @@ function openHand() {
   const actors = handActors()
   const wrap = document.createElement("div")
   wrap.className = "pbm-hand"
-  wrap.style.zIndex = String((parseInt(nav?.style.zIndex) || 60) + 5)
+  wrap.style.zIndex = "3000"   // over every box of the menu
   // the cards wear the menu's own button look
   for (const k of ["--pbm-color", "--pbm-hover", "--pbm-glow"]) wrap.style.setProperty(k, nav?.style.getPropertyValue(k) || "")
   wrap.style.fontFamily = nav?.style.fontFamily || ""
@@ -390,18 +390,31 @@ function draw(menu, c) {
   root.style.setProperty("--pbm-bg", menu.bg)
   document.body.style.setProperty("--pbm-idle", String(c.bar.idle / 100))
   document.body.style.setProperty("--pbm-fade", `${c.bar.fade}s`)
+  // The menu is made on a 16:9 board. On the player's screen the whole board scales to FIT (nothing cut off,
+  // whatever the screen's shape); the backdrop (the full-board pictures under everything) and the fog/rain/light
+  // scale to COVER, so the spare strips at the sides or top are still the menu. Boxes, back to front:
+  // back (cover: backdrop) · front (fit: the other pictures) · fx (cover) · ui (fit: words, click spots, buttons).
   const stage = document.createElement("div")
   stage.className = "pbm-stage"
-  const layerEls = menu.layers.map((l, i) => { const el = layerEl(l, i + 1); stage.appendChild(el); return { el, depth: l.depth } })
+  const box = (cls) => { const b = document.createElement("div"); b.className = cls; stage.appendChild(b); return b }
+  const back = box("pbm-art pbm-back"), front = box("pbm-fit pbm-front"), fxBox = box("pbm-art pbm-fx"), uiBox = box("pbm-fit pbm-ui")
+  const fullBoard = (l) => l.kind !== "slides" && l.x <= 0.5 && l.y <= 0.5 && l.w >= 99.5
+  let backdrop = true   // only the leading run of full-board pictures goes behind; anything after them stays in order
+  const layerEls = menu.layers.map((l, i) => {
+    const el = layerEl(l, i + 1)
+    backdrop = backdrop && fullBoard(l)
+    ;(backdrop ? back : front).appendChild(el)
+    return { el, depth: l.depth }
+  })
   // Fog, rain and the light cycles (sun + each moon, from RealmScreen's planet, baked into c.sky): over the
   // pictures, under the buttons. The same code draws them on RealmScreen's Main menu page.
-  try { stopFx = startEffects(stage, menu, c.sky, menu.layers.length + 1) } catch (e) { console.warn("[pendant-bridge] main menu effects", e) }
-  textsEl(menu, c, stage, menu.layers.length + 10)
-  spotsEl(menu, stage, menu.layers.length + 40)
+  try { stopFx = startEffects(fxBox, menu, c.sky, menu.layers.length + 1) } catch (e) { console.warn("[pendant-bridge] main menu effects", e) }
+  textsEl(menu, c, uiBox, menu.layers.length + 10)
+  spotsEl(menu, uiBox, menu.layers.length + 40)
   lockNow = lockFor(menu, c)
   const nav = buttonsEl(menu.buttons)
   nav.style.zIndex = String(menu.layers.length + 50)
-  stage.appendChild(nav)
+  uiBox.appendChild(nav)
   root.appendChild(stage)
   // The DM's lock: shut until the campaign's start time; pressing it opens Play for everyone now (and back).
   if (game.user?.isGM && lockNow && (lockNow.locked || lockNow.early)) {
@@ -411,7 +424,7 @@ function draw(menu, c) {
     const label = lockNow.early ? `Opened early. Lock it again until ${clockLabel(lockNow.unlockMin)}` : `Locked until ${clockLabel(lockNow.unlockMin)}. Open Play for everyone now`
     b.title = label; b.setAttribute("aria-label", label)
     b.innerHTML = `<i class="fa-solid ${lockNow.early ? "fa-lock-open" : "fa-lock"}"></i>`
-    b.style.zIndex = String(menu.layers.length + 70)
+    b.style.zIndex = "2000"
     b.addEventListener("click", async (e) => {
       e.preventDefault()
       const key = lockNow?.key
