@@ -224,7 +224,7 @@ export function openSoundLevels() {
   })
   addEventListener("keydown", onKey, true)
   open = { close }
-  paint()
+  goTo("floor")   // starts step 1's tone (and paints) — inside the Settings click, so the browser lets it play
   Hooks.callAll("pendantBridgeSoundCheck", true)
 }
 
