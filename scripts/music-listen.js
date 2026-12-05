@@ -17,6 +17,8 @@
 // ──────────────────────────────────────────────────────────────
 
 import { realmLive, linkedHere } from "./live.js"
+import { listenLevel } from "./audio-profile.js"
+import { getProfile } from "./audio-calibrator.js"
 
 const MOD = "pendant-bridge"
 const CHANNEL = `module.${MOD}`
@@ -77,6 +79,9 @@ const read = (k) => { try { return store()?.getItem(k) ?? null } catch { return 
 const write = (k, v) => { try { store()?.setItem(k, v) } catch { /* private mode */ } }
 const isOn = () => listenOn(read(ON_KEY), !!game.user?.isGM)
 const vol = () => listenVol(read(VOL_KEY))
+// what plays: the slider through the player's own sound levels (scripts/audio-profile.js) — its resting place is
+// their background; uncalibrated, the slider as it is
+const playVol = () => listenLevel(getProfile(), vol())
 const mid = () => `${game.user?.id || "u"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 const emit = (msg) => { try { game.socket?.emit(CHANNEL, msg) } catch { /* socket not ready */ } }
 const repeat = (id) => { if (!id) return false; if (seen.includes(id)) return true; seen.push(id); if (seen.length > 100) seen.shift(); return false }
@@ -120,7 +125,7 @@ export function start() {
 
 function play() {
   if (!audio) return
-  audio.volume = vol()
+  audio.volume = playVol()
   audio.play().then(() => { if (pc?.connectionState === "connected") setStatus("on") }).catch(() => {
     setStatus("click")
     const go = () => { window.removeEventListener("pointerdown", go, true); window.removeEventListener("keydown", go, true); play() }
@@ -191,10 +196,11 @@ export function setListening(on) {
 }
 export function setListenVol(v) {
   write(VOL_KEY, String(listenVol(v)))
-  if (audio) audio.volume = vol()
+  if (audio) audio.volume = playVol()
 }
 
 Hooks.once("ready", () => { if (isOn()) setTimeout(start, 1500) })
+Hooks.on("pendantBridgeAudioProfile", () => { if (audio) audio.volume = playVol() })   // new sound levels saved
 Hooks.on("pendantBridgeLive", (live) => {
   if (!isOn()) return
   if (live && !pc) start()
