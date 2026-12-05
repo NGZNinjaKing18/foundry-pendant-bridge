@@ -21,6 +21,7 @@
 import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, textWords, textCss, GM_ONLY_ACTIONS, buttonDecoStyle, buttonDecoSides, textDecoStyle, startFrame, startReact, leaveMenu, startSounds, onlineRows, lockAt, clockLabel, buildSlides } from "./main-menu-model.js"
 import { openCalendar } from "./calendar.js"
 import { askMenuStart, openCampaignById, campaignFor } from "./campaigns.js"
+import { openSoundLevels, level as audioLevel } from "./audio-calibrator.js"
 
 const MOD = "pendant-bridge"
 const ROOT = "pb-main-menu"
@@ -68,14 +69,6 @@ function ensureFonts() {
 const fontStack = (f) => (FONT_FILES[f] ? `"${FONT_FILES[f][0]}", var(--font-primary, serif)` : "var(--font-primary, sans-serif)")
 
 // ── actions ───────────────────────────────────────────────────
-function openSettings() {
-  try {
-    const S = foundry.applications?.settings?.SettingsConfig
-    if (S) { new S().render({ force: true }); return }
-  } catch (e) { console.warn("[pendant-bridge] main menu: settings", e) }
-  try { game.settings.sheet.render(true) } catch (e) { console.warn("[pendant-bridge] main menu: settings", e) }
-}
-
 async function run(btn) {
   switch (btn.action) {
     case "play": {
@@ -95,7 +88,7 @@ async function run(btn) {
       leaving = false
       return closeMainMenu()
     }
-    case "settings": return openSettings()
+    case "settings": return openSoundLevels()   // Sound levels (scripts/audio-calibrator.js)
     case "bypass":
       if (!game.user?.isGM) return
       return closeMainMenu()   // this login only: nobody can turn the menu off for themselves
@@ -490,7 +483,7 @@ export function menuMusicStatus() {
 function playMusic(mu) {
   if (!mu?.src) return stopMusic()
   // The menu's own volume only: it plays whatever the account has set for Foundry's music.
-  const target = Math.max(0, Math.min(1, mu.volume / 100))
+  const target = Math.max(0, Math.min(1, audioLevel(mu.volume / 100)))   // the player's own Sound levels (unset = as made)
   if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; tune.target = target; if (!tune.el.paused) fadeTo(tune, target, 1); else tune.start(); return }   // same track: keep playing
   stopMusic()
   const el = new Audio(mu.src)
@@ -521,6 +514,11 @@ function playMusic(mu) {
   for (const ev of EVENTS) document.addEventListener(ev, start, true)
   start()
 }
+// Sound levels open: hush the menu music while its test sound plays; saved: move to the player's new level.
+Hooks.on("pendantBridgeSoundCheck", (on) => { if (tune) fadeTo(tune, on ? 0 : tune.target, on ? 0.6 : 1.5) })
+Hooks.on("pendantBridgeAudioProfile", () => {
+  if (tune && shownMenu?.music) { tune.target = Math.max(0, Math.min(1, audioLevel(shownMenu.music.volume / 100))); if (!tune.el.paused) fadeTo(tune, tune.target, 1) }
+})
 function stopMusic(secs = 1.5) {
   const t = tune
   tune = null

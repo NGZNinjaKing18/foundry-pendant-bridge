@@ -1002,21 +1002,26 @@ export function motionFrames(layer) {
 
 /* ── slideshow drawing (Foundry and the editor both use this) ─────────────── */
 
-/** Keyframes for slide i of n: fades in, drifts its own way while it shows, fades out; the loop is n × dur. */
+/**
+ * Keyframes for slide i of n (the loop is n × dur). At each change the old picture fades out first and the new one
+ * fades in just behind it (they overlap only a third of the fade, both faint) — never two pictures at full strength.
+ */
 export function slideKeys(i, n, show, move) {
-  const D = show.dur, F = Math.min(show.fade, D / 2), P = n * D, s = i * D
+  const D = show.dur, F = Math.min(show.fade, D / 2), P = n * D, s = i * D, e = s + D
   const [mx, my, ms] = MOVE_POSE[move] || MOVE_POSE.in
   const k = (t, o, f) => ({ t, x: +(mx * f).toFixed(2), y: +(my * f).toFixed(2), s: +(100 + (ms - 100) * f).toFixed(2), r: 0, o })
   if (n === 1) return [k(0, 100, 0), k(D, 100, 1)]
-  if (i === 0) return [k(0, 100, 0.15), k(D - F, 100, 0.85), k(D, 0, 1), k(P - F, 0, 0), k(P, 100, 0.15)]
-  return [k(0, 0, 0), k(s - F, 0, 0), k(s, 100, 0.15), k(s + D - F, 100, 0.85), k(s + D, 0, 1), k(P, 0, 0)]
+  const outA = e - F, outB = e - 0.35 * F, inA = s - 0.65 * F
+  if (i === 0) return [k(0, 100, 0.15), k(outA, 100, 0.85), k(outB, 0, 1), k(P - 0.65 * F, 0, 0), k(P, 100, 0.15)]
+  return [k(0, 0, 0), k(inA, 0, 0), k(s, 100, 0.15), k(outA, 100, 0.85), k(outB, 0, 1), k(P, 0, 0)]
 }
-/** The caption's opacity: in a beat after its picture, out with it. */
+/** The caption rides with its picture: in once the picture is fully in, out just before the picture starts to go. */
 export function captionKeys(i, n, show) {
-  const D = show.dur, F = Math.min(show.fade, D / 2), P = n * D, s = i * D, k = (t, o) => ({ t, x: 0, y: 0, s: 100, r: 0, o })
+  const D = show.dur, F = Math.min(show.fade, D / 2), P = n * D, s = i * D, C = Math.min(0.6, F * 0.4), outA = s + D - F
+  const k = (t, o) => ({ t, x: 0, y: 0, s: 100, r: 0, o })
   if (n === 1) return [k(0, 100), k(D, 100)]
-  if (i === 0) return [k(0, 100), k(D - F, 100), k(Math.min(D, D - F + 2), 0), k(Math.max(P - F + 1.5, D), 0), k(P, 100)]
-  return [k(0, 0), k(Math.max(0, s - F + 1.5), 0), k(s + 0.5, 100), k(s + D - F, 100), k(Math.min(s + D, s + D - F + 2), 0), k(P, 0)]
+  if (i === 0) return [k(0, 0), k(C, 100), k(outA - C, 100), k(outA, 0), k(P, 0)]
+  return [k(0, 0), k(s, 0), k(s + C, 100), k(outA - C, 100), k(outA, 0), k(P, 0)]
 }
 function keysToFrames(keys, P) {
   return keys.map(k => ({ offset: Math.min(1, k.t / P), easing: 'ease-in-out', ...poseStyle(k) }))
