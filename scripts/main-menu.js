@@ -464,38 +464,24 @@ function fadeTo(t, to, secs, done) {
 function playMusic(mu) {
   if (!mu?.src) return stopMusic()
   const target = Math.max(0, Math.min(1, (mu.volume / 100) * musicVolume()))
-  if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; fadeTo(tune, target, 1); if (tune.el.paused) soundHint(true); return }   // same track: keep playing
+  if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; fadeTo(tune, target, 1); return }   // same track: keep playing
   stopMusic()
   const el = new Audio(mu.src)
   el.loop = mu.loop; el.volume = 0; el.preload = "auto"
   const t = tune = { src: mu.src, el, fade: null }
   const start = () => {
     if (tune !== t) return
-    el.play().then(() => { off(); soundHint(false); fadeTo(t, target, mu.fade) }).catch(() => { soundHint(true) })
+    el.play().then(() => { off(); fadeTo(t, target, mu.fade) }).catch(() => { /* waits for the first click or key */ })
   }
-  // Browsers (and Foundry itself) only start sound after the player clicks or presses a key on the page — the same
-  // gestures Foundry waits for. Until then a soft line asks for that click.
+  // Browsers (and Foundry itself) only start sound once the player has clicked or pressed a key — the click on
+  // Foundry's Join Game usually counts (same site); if not, the first click or key here starts it.
   const EVENTS = ["pointerdown", "pointerup", "keydown", "contextmenu", "auxclick"]
   const off = () => { for (const ev of EVENTS) document.removeEventListener(ev, start, true) }
   t.off = off
   for (const ev of EVENTS) document.addEventListener(ev, start, true)
   start()
 }
-/** "Click anywhere to begin": shown while the browser holds the menu's music back, in the menu's own button look. */
-function soundHint(on) {
-  const ui = document.querySelector(`#${ROOT} .pbm-ui`), nav = ui?.querySelector(".pbm-buttons")
-  let el = ui?.querySelector(".pbm-soundhint")
-  if (!on || !ui) { if (el) { el.classList.add("is-gone"); setTimeout(() => el.remove(), 700) } return }
-  if (el) return
-  el = document.createElement("div")
-  el.className = "pbm-soundhint"
-  el.textContent = "Click anywhere to begin"
-  for (const k of ["--pbm-color"]) el.style.setProperty(k, nav?.style.getPropertyValue(k) || "")
-  el.style.fontFamily = nav?.style.fontFamily || ""
-  ui.appendChild(el)
-}
 function stopMusic(secs = 1.5) {
-  soundHint(false)
   const t = tune
   tune = null
   if (!t) return
@@ -562,6 +548,12 @@ Hooks.once("init", () => {
     scope: "world", config: false, type: String, default: "",
     onChange: () => { if (mainMenuShowing()) { const c = cfg(); const now = shownMenu && c.menus.find(m => m.id === shownMenu.id); if (now) draw(now, c) } },
   })
+})
+
+// The music starts at "setup" (world settings in), well before "ready" (which waits for the scene to load);
+// showing the menu at "ready" then carries on with the same track.
+Hooks.once("setup", () => {
+  try { const c = cfg(); const m = c.on ? menuAt(c) : null; if (m?.music?.src) playMusic(m.music) } catch (e) { console.warn("[pendant-bridge] main menu: early music", e) }
 })
 
 Hooks.once("ready", () => {
