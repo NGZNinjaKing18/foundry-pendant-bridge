@@ -32,6 +32,7 @@ const str = (v) => (typeof v === "string" ? v.trim() : "")
 const arr = (v) => (Array.isArray(v) ? v : [])
 const flagsOf = (m) => m?.flags?.[MOD] || {}
 const OP_TTL = 24 * 3600 * 1000      // an op older than a day is dropped, not replayed
+const MENU_OP_TTL = 10 * 60 * 1000   // a main-menu Play press: ten minutes
 
 // ── pure: each player's part (tests/private.test.mjs) ─────────
 /** The roster as one player may know it: only their campaigns; another campaign's
@@ -162,7 +163,9 @@ async function handleOp(m) {
   if (!game.user?.isGM || !linkedHere() || !passer) return
   const op = flagsOf(m).op
   const author = m.author ?? game.users?.get(m.user)
-  if (op && author && Date.now() - (m.timestamp || 0) < OP_TTL) passer(str(op.type), op.data, author.id)
+  // Play on the main menu while RealmScreen was closed: only a fresh press starts the session, never a stale one later
+  const ttl = op?.data?.menu ? MENU_OP_TTL : OP_TTL
+  if (op && author && Date.now() - (m.timestamp || 0) < ttl) passer(str(op.type), op.data, author.id)
   try { await m.delete() } catch { /* another GM got it */ }
 }
 /** Pick up ops sent while no GM window was linked. */
