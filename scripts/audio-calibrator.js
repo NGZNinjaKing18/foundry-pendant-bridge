@@ -1,14 +1,13 @@
 // ── audio-calibrator.js — "Sound levels": each player sets their own hearing once ────────────────
 //
 // What the main menu's Settings button opens: a small calibration scene in the menu's own look (its button
-// font and colours, the caption rule). Three steps in a fixed row — Can't hear · Background · Too loud — with one
-// quiet → loud meter under them that fills with the sound playing now, and one line + one button that always say
-// what to do next:
+// font and colours, the caption rule). Three steps, one at a time — Can't hear · Background · Too loud — each with
+// a quiet → loud meter that fills with the sound playing now, plain words on what will happen, and one button:
 //   Can't hear   Start → a soft steady chord rises from silence → "I hear it" — twice, after a slightly random wait
 //                (rising from silence is how hearing tests find the edge; two runs steady it)
-//   Background   the menu's own music plays; Quieter / Louder (or ← →, or drag the meter) → Next
+//   Background   the menu's own music plays; Quieter / Louder (or ← →) → Next
 //   Too loud     Start → the chord rises from their background → "Too loud" (never past full)
-// Any step can be tapped to redo it; Save is the last step; Close / Esc leaves without saving. Save keeps it on the
+// It only goes forward (Start over at the end); Save is the last step; Close / Esc leaves without saving. Save keeps it on the
 // player's own account and sets Foundry's own music / ambient / interface volumes from it (still theirs to move);
 // RealmScreen's music (Hear it here, scripts/music-listen.js) rests at their background. Saved on the (V13+: a "user" setting; per browser before that) — never a world setting.
 // The maths is scripts/audio-profile.js.
@@ -80,7 +79,6 @@ class TestSound {
 
 // ── the scene ──────────────────────────────────────────────────
 const STEPS = [["floor", "Can't hear"], ["background", "Background"], ["ceiling", "Too loud"]]
-const pctX = (g) => `${(gainToPos(g) * 100).toFixed(2)}%`
 
 /** The menu's own look (button font + colours), or quiet defaults when it isn't showing. */
 function menuLook() {
@@ -90,47 +88,52 @@ function menuLook() {
 }
 
 /**
- * What the scene shows for its state — one line and one big button, always matching what's happening now.
+ * What the scene shows for its state: which step, what will happen, what to press, and the one button.
+ * A straight walk-through — nothing else on screen can be moved or pressed.
  * phase: "ready" (before a test) · "rising" (the tone is climbing) · "again" (the pause before the 2nd can't-hear run)
  */
 export function sceneWords(s) {
-  if (s.step === "done") return { line: "All set", go: "Save", tally: "" }
-  if (s.step === "background") return { line: "Set the music where it should sit", go: "Next", tally: "" }
-  const tally = s.step === "floor" && s.phase !== "ready" ? `${Math.min(s.runs.length + 1, 2)} of 2` : ""
-  if (s.phase === "again") return { line: "Once more", go: "", tally }
-  if (s.phase === "rising") return { line: s.step === "floor" ? "Press as soon as you hear it" : "Press when it gets too loud", go: s.step === "floor" ? "I hear it" : "Too loud", tally }
-  return { line: s.step === "floor" ? "A soft tone will rise from silence" : "The tone will rise from your background", go: "Start", tally }
+  const n = STEPS.findIndex(([k]) => k === s.step) + 1
+  const head = n ? `Step ${n} of 3` : ""
+  if (s.step === "done") return { head: "", title: "All set", help: ["Save to use these levels for Foundry's music and sounds,", "and for the music RealmScreen sends you."], go: "Save" }
+  if (s.step === "background") return { head, title: "Background", help: ["Music is playing. Make it as loud as background music should be —", "there, but easy to talk over. Then press Next."], go: "Next" }
+  if (s.step === "floor") {
+    if (s.phase === "again") return { head, title: "Can't hear", help: ["Good. Once more — it starts silent again."], go: "", tally: "Try 2 of 2" }
+    if (s.phase === "rising") return { head, title: "Can't hear", help: ["Listen… press the moment you can hear the tone."], go: "I hear it", tally: `Try ${s.runs.length + 1} of 2` }
+    return { head, title: "Can't hear", help: ["A soft tone will start silent and slowly get louder.", "Press the button the moment you can hear it."], go: "Start" }
+  }
+  if (s.phase === "rising") return { head, title: "Too loud", help: ["Press the moment it gets too loud."], go: "Too loud" }
+  return { head, title: "Too loud", help: ["The tone will start at your background level and get louder.", "Press the button when it gets too loud."], go: "Start" }
 }
 
 /** The scene's markup (exported for the harness preview). */
 export function sceneHTML(s) {
   const w = sceneWords(s)
-  const steps = STEPS.map(([k, name]) => `
-    <button type="button" class="pb-sl-tab${s.step === k ? " is-on" : ""}${s.done.includes(k) ? " is-set" : ""}" data-step="${k}">
-      <span class="pb-sl-gem"></span><span class="pb-sl-name">${name}</span>
-    </button>`).join(`<span class="pb-sl-join"></span>`)
-  // the meter: quiet → loud; fills to the sound playing now; small ticks at the levels already set
-  const ticks = STEPS.filter(([k]) => s.done.includes(k) && k !== s.step).map(([k]) => `<span class="pb-sl-tick" style="left:${pctX(s.p[k])}"></span>`).join("")
   const fill = s.now == null ? 0 : gainToPos(s.now) * 100
   const adjust = s.step === "background"
+  const meter = s.step === "done" ? "" : `
+      <div class="pb-sl-meter-row">
+        ${adjust ? `<button type="button" class="pb-sl-nudge" data-act="down">Quieter</button>` : ""}
+        <div class="pb-sl-meter${s.phase === "rising" ? " is-live" : ""}" aria-hidden="true">
+          <span class="pb-sl-fill" style="width:${fill.toFixed(2)}%"></span>
+          <span class="pb-sl-ends"><i>Quiet</i><i>Loud</i></span>
+        </div>
+        ${adjust ? `<button type="button" class="pb-sl-nudge" data-act="up">Louder</button>` : ""}
+      </div>`
+  const dots = STEPS.map(([k]) => `<i class="${s.step === k ? "is-on" : s.done.includes(k) ? "is-set" : ""}"></i>`).join("")
   return `
     <div class="pb-sl-panel">
       <div class="pb-sl-title">Sound levels</div>
       <div class="pb-sl-rule"><i></i><b></b><i></i></div>
-      <nav class="pb-sl-steps">${steps}</nav>
-      <div class="pb-sl-meter-row">
-        ${adjust ? `<button type="button" class="pb-sl-nudge" data-act="down" aria-label="Quieter">−</button>` : ""}
-        <div class="pb-sl-meter${adjust ? " is-drag" : ""}${s.phase === "rising" ? " is-live" : ""}">
-          <span class="pb-sl-fill" style="width:${fill.toFixed(2)}%"></span>${ticks}
-          <span class="pb-sl-ends"><i>Quiet</i><i>Loud</i></span>
-        </div>
-        ${adjust ? `<button type="button" class="pb-sl-nudge" data-act="up" aria-label="Louder">+</button>` : ""}
-      </div>
+      <div class="pb-sl-head"><span class="pb-sl-dots" aria-hidden="true">${dots}</span>${w.head}</div>
+      <div class="pb-sl-name">${w.title}${w.tally ? `<span class="pb-sl-tally">${w.tally}</span>` : ""}</div>
+      <div class="pb-sl-help">${w.help.map(l => `<div>${l}</div>`).join("")}</div>
+      ${meter}
       <div class="pb-sl-step">
-        <div class="pb-sl-line">${w.line}${w.tally ? ` <span class="pb-sl-tally">${w.tally}</span>` : ""}</div>
         <button type="button" class="pb-sl-go${s.phase === "rising" ? " is-live" : ""}" data-act="go"${w.go ? "" : " hidden"}>${w.go || "&nbsp;"}</button>
+        <div class="pb-sl-key"${w.go ? "" : " hidden"}>or press Space${adjust ? " · ← → to change" : ""}</div>
       </div>
-      <nav class="pb-sl-foot"><button type="button" data-act="close">Close</button></nav>
+      <nav class="pb-sl-foot">${s.step === "done" ? `<button type="button" data-act="over">Start over</button>` : ""}<button type="button" data-act="close">Close</button></nav>
     </div>`
 }
 
@@ -158,8 +161,7 @@ export function openSoundLevels() {
   const sound = new TestSound()
   const was = getProfile()
   // step: floor · background · ceiling · done   phase: ready · rising · again
-  const s = { p: was.set ? was : normalizeProfile(PROFILE_DEFAULT), step: "floor", phase: "ready", now: null, done: was.set ? ["floor", "background", "ceiling"] : [], runs: [], timer: null }
-  if (was.set) { s.step = "done" }
+  const s = { p: was.set ? was : normalizeProfile(PROFILE_DEFAULT), step: "floor", phase: "ready", now: 0, done: [], runs: [], timer: null }
   let raf = 0
   const paint = () => { root.innerHTML = sceneHTML(s) }
   const meter = () => { const f = root.querySelector(".pb-sl-fill"); if (f) f.style.width = `${(s.now == null ? 0 : gainToPos(s.now) * 100).toFixed(2)}%` }
@@ -205,13 +207,6 @@ export function openSoundLevels() {
   }
   const setBackground = (g) => { s.p = setMark(s.p, "background", g); s.now = s.p.background; sound.set(s.p.background); meter() }
   const nudge = (dir) => setBackground(posToGain(gainToPos(s.p.background) + dir * NUDGE))
-  const dragMeter = (e) => {
-    e.preventDefault()
-    const box = root.querySelector(".pb-sl-meter").getBoundingClientRect()
-    const move = (ev) => setBackground(posToGain((ev.clientX - box.left) / box.width))
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up) }
-    move(e); addEventListener("pointermove", move); addEventListener("pointerup", up)
-  }
   const close = async (save) => {
     halt()
     if (save) {
@@ -231,12 +226,10 @@ export function openSoundLevels() {
     else if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (root.querySelector(".pb-sl-go:not([hidden])")) go() }
     else if (s.step === "background" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); e.stopPropagation(); nudge(e.key === "ArrowRight" ? 1 : -1) }
   }
-  root.addEventListener("pointerdown", (e) => { if (s.step === "background" && e.target.closest(".pb-sl-meter")) dragMeter(e) })
   root.addEventListener("click", (e) => {
-    const tab = e.target.closest("[data-step]")
-    if (tab) return goTo(tab.dataset.step)   // any step, any time: redo it
     const a = e.target.closest("[data-act]")?.dataset.act
     if (a === "go") go(); else if (a === "close") close(false); else if (a === "up") nudge(1); else if (a === "down") nudge(-1)
+    else if (a === "over") { s.done = []; goTo("floor") }
     else if (e.target === root) close(false)
   })
   addEventListener("keydown", onKey, true)
