@@ -379,13 +379,9 @@ function draw(menu, c) {
     if (ui?.parentNode) ui.parentNode.insertBefore(root, ui)
     else document.body.appendChild(root)
   }
-  // Under Foundry's interface (so the hotbar stays on top), over the canvas.
-  const ui = document.getElementById("interface")
-  if (ui) {
-    const cs = getComputedStyle(ui)
-    if (cs.position === "static") ui.style.position = "relative"
-    root.style.zIndex = /^-?\d+$/.test(cs.zIndex) ? cs.zIndex : "auto"
-  }
+  // Over the canvas (canvas#board, z --z-index-canvas 0 — in V13+ it can come after us in the page, so "auto"
+  // lost to it), under Foundry's interface panels (--z-index-app 30: the hotbar stays on top) and windows (100).
+  root.style.zIndex = "calc(var(--z-index-app, 30) - 1)"
   stopFx?.(); stopFx = null
   stopDress?.(); stopDress = null
   hand?.close(); hand = null   // a redraw drops the hand
