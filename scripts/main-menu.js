@@ -20,7 +20,7 @@
 
 import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, textWords, textCss, GM_ONLY_ACTIONS, buttonDecoStyle, buttonDecoSides, textDecoStyle, startFrame, startReact, leaveMenu, startSounds, onlineRows, lockAt, clockLabel, buildSlides } from "./main-menu-model.js"
 import { openCalendar } from "./calendar.js"
-import { askMenuStart } from "./campaigns.js"
+import { askMenuStart, openCampaignById, campaignFor } from "./campaigns.js"
 
 const MOD = "pendant-bridge"
 const ROOT = "pb-main-menu"
@@ -96,6 +96,7 @@ async function run(btn) {
       if (!game.user?.isGM) return
       return closeMainMenu()   // this login only: nobody can turn the menu off for themselves
     case "character": return toggleHand()
+    case "campaign": try { openCampaignById(btn.campaign) } catch (e) { console.warn("[pendant-bridge] main menu: campaign page", e) } return
     case "calendar": try { openCalendar() } catch (e) { console.warn("[pendant-bridge] main menu: calendar", e) } return
     case "link": if (btn.href) window.open(btn.href, "_blank", "noopener"); return
     case "logout": try { game.logOut() } catch (e) { console.warn("[pendant-bridge] main menu: log out", e) } return
@@ -282,6 +283,7 @@ function buttonsEl(b) {
   for (const item of b.items) {
     if (GM_ONLY_ACTIONS.has(item.action) && !game.user?.isGM) continue
     if (item.action === "link" && !item.href) continue
+    if (item.action === "campaign" && !game.user?.isGM && !campaignFor(item.campaign)) continue   // only its players see it
     const el = document.createElement("button")
     el.type = "button"
     el.className = "pbm-button"
@@ -362,6 +364,7 @@ function spotsEl(menu, stage, z) {
   for (const sp of menu.spots) {
     if (GM_ONLY_ACTIONS.has(sp.action) && !game.user?.isGM) continue
     if (sp.action === "link" && !sp.href) continue
+    if (sp.action === "campaign" && !game.user?.isGM && !campaignFor(sp.campaign)) continue
     const el = document.createElement("button")
     el.type = "button"
     el.className = "pbm-spot" + (sp.glow ? " pbm-glow" : "")
@@ -508,6 +511,7 @@ export function showMainMenu(id = null) {
 }
 
 export function closeMainMenu() {
+  previewing = false
   hand?.close(); hand = null
   clearInterval(ticker); ticker = null
   clearInterval(textTimer); textTimer = null
@@ -523,6 +527,21 @@ export function closeMainMenu() {
 
 export const mainMenuShowing = () => shownId != null
 
+/** Relay: RealmScreen's "Preview in Foundry" — one menu, on this GM's screen only. Nothing is saved, nobody else
+ *  sees it, and a send of the real menus meanwhile doesn't swap it out; Play / Bypass close it as usual. */
+let previewing = false
+export function previewMainMenu(msg) {
+  if (!game.user?.isGM) return { ok: false, error: "GM only" }
+  const c = normalizeMenus(msg?.menus)
+  const menu = c.menus.find(m => m.id === msg?.id) || c.menus[0]
+  if (!menu) return { ok: false, error: "no menu" }
+  ensureFonts()
+  clearInterval(ticker); ticker = null
+  previewing = true
+  draw(menu, c)
+  return { ok: true }
+}
+
 /** Relay: RealmScreen sends the menus. */
 export async function setMainMenu(msg) {
   if (!game.user?.isGM) return { ok: false, error: "GM only" }
@@ -536,7 +555,7 @@ Hooks.once("init", () => {
   game.settings.register(MOD, "mainMenu", {
     scope: "world", config: false, type: Object, default: {},
     onChange: () => {
-      if (!mainMenuShowing()) return
+      if (!mainMenuShowing() || previewing) return
       const c = cfg()
       if (!c.on) return closeMainMenu()
       const now = menuAt(c)

@@ -18,10 +18,10 @@
 //   times             days 0–6 (Sunday first), start / end "HH:MM" (end before start = past midnight),
 //                     every = 1 weekly · 2 every other week … · from = a date in the first week it runs
 
-export const ACTIONS = ['play', 'settings', 'bypass', 'character', 'calendar', 'link', 'logout']
+export const ACTIONS = ['play', 'settings', 'bypass', 'character', 'calendar', 'campaign', 'link', 'logout']
 export const ACTION_LABEL = {
   play: 'Play', settings: 'Settings', bypass: 'Bypass (DM only)', character: 'My characters',
-  calendar: 'Calendar', link: 'Web link', logout: 'Log out',
+  calendar: 'Calendar', campaign: 'Campaign page', link: 'Web link', logout: 'Log out',
 }
 export const GM_ONLY_ACTIONS = new Set(['bypass'])
 export const FONTS = ['garineldo', 'garineldo1', 'garineldo2', 'prida', 'foundry']
@@ -118,6 +118,7 @@ function normalizeButton(b, k) {
   const action = pick(b.action, ACTIONS, 'play')
   const out = { id: ident(b.id, k, 'b'), label: str(b.label, LIMITS.label) || ACTION_LABEL[action].replace(/ \(.*\)$/, ''), action }
   if (action === 'link') out.href = /^https?:\/\//i.test(String(b.href || '')) ? str(b.href, 500) : ''
+  if (action === 'campaign') out.campaign = str(b.campaign, 80)   // RealmScreen's campaign id: its page in Foundry
   out.size = num(b.size, 30, 400, 100)        // % of the list's text size (PLAY bigger than the rest)
   return out
 }
@@ -149,6 +150,7 @@ function normalizeSpot(sp, k) {
   const out = { id: ident(sp.id, k, 's'), label: str(sp.label, LIMITS.label), action,
     x: num(sp.x, -50, 150, 40), y: num(sp.y, -50, 150, 40), w: num(sp.w, 1, 200, 20), h: num(sp.h, 1, 200, 20), glow: sp.glow !== false }
   if (action === 'link') out.href = /^https?:\/\//i.test(String(sp.href || '')) ? str(sp.href, 500) : ''
+  if (action === 'campaign') out.campaign = str(sp.campaign, 80)
   return out
 }
 

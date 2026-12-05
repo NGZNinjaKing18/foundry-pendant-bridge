@@ -134,6 +134,19 @@ async function startOrView(campaign) {
   else if (pick === "view") openPage(campaign)
 }
 
+/** A campaign this account may open (the GM: any), from its private roster — or null. */
+export function campaignFor(id) {
+  const r = cleanRoster(readRoster())
+  const c = r.campaigns.find(x => x.id === id)
+  return c && (game.user?.isGM || c.users.includes(game.user?.id)) ? c : null
+}
+/** The main menu's "Campaign page" button: that campaign's page. */
+export function openCampaignById(id) {
+  const c = campaignFor(id)
+  if (c) return openPage(c)
+  ui.notifications?.info(game.user?.isGM ? "RealmScreen hasn’t sent that campaign yet." : "You aren’t in that campaign.")
+}
+
 /** The Campaigns button. */
 export async function openCampaigns() {
   const b = buttonFor(readRoster(), game.user?.id, !!game.user?.isGM)

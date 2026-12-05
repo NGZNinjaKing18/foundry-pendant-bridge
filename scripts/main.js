@@ -54,7 +54,7 @@ import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver 
 import {} from "./ration-guard.js"   // a D&D Beyond re-import never changes rations
 import { setBestMomentSender, bestMomentGrant, bestMomentClear } from "./best-moment.js"   // Best Moment winner: gold glow + advantage on the first d20
 import { setSessionOverSender, setSessionOver, sessionOverAnswer } from "./session-over.js"   // Session Over window (GM + read-only players)
-import { setMainMenu, showMainMenu, closeMainMenu } from "./main-menu.js"   // the screen after logging in (world setting mainMenu); RealmScreen builds it
+import { setMainMenu, showMainMenu, closeMainMenu, previewMainMenu } from "./main-menu.js"   // the screen after logging in (world setting mainMenu); RealmScreen builds it
 
 const MOD = "pendant-bridge"
 const FS_LEDGER = "fileSortLedger"
@@ -4192,6 +4192,8 @@ async function handleCommand(msg) {
     // Main menus (scripts/main-menu.js): RealmScreen sends them all; "preview" shows one on the GM's screen.
     case "mainmenu.set":
       return bridge.reply(msg.reqId, { type: "mainmenu.set", ...(await setMainMenu(msg)) })
+    case "mainmenu.preview":
+      return bridge.reply(msg.reqId, { type: "mainmenu.preview", ...previewMainMenu(msg) })
     case "mainmenu.show":
       return bridge.reply(msg.reqId, { type: "mainmenu.show", ok: showMainMenu(msg.id || null) })
     case "mainmenu.close":
