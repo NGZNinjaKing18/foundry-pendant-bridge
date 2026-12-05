@@ -21,6 +21,13 @@ test('silent stays silent; the quietest sound is just above can\'t-hear; full is
   assert.ok(top < 0.8 && top > 0.7, `loudest ${top}`)
 })
 
+test("a quiet track stays a few steps under background, even with a very low can't-hear", () => {
+  const low = { floor: 0.001, background: 0.3, ceiling: 0.9, set: true }    // turned the tone all the way down
+  const v = personalLevel(low, 0.3)                                         // a menu track the DM set to 30 %
+  assert.ok(Math.abs(20 * Math.log10(v / 0.3) - 20 * Math.log10(0.6)) < 1e-6, `30 % → ${v}`)   // 4.4 dB under background
+  assert.ok(personalLevel(low, 0.25) > 0.1)
+})
+
 test('louder in, louder out', () => {
   let last = 0
   for (let b = 0.05; b <= 1.0001; b += 0.05) { const v = personalLevel(P, b); assert.ok(v > last); last = v }

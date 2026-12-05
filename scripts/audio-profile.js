@@ -26,7 +26,9 @@ const fromDb = (d) => Math.pow(10, d / 20)
 
 /**
  * The player's own volume for a sound whose volume is `base` (0–1, 0.5 = background). → gain 0–1.
- * 0 stays silent; just above 0 is just audible (3 dB over can't-hear); 0.5 = background; 1 = 1 dB under too loud.
+ * 0 stays silent; 0.5 = background; 1 = 1 dB under too loud. Under 0.5 a sound stays as far under background as
+ * its own volume says (0.25 = 6 dB under), never below just audible (3 dB over can't-hear) — not stretched down
+ * toward can't-hear, which made a track the DM set to 30 % all but silent for anyone with a very low can't-hear.
  */
 export function personalLevel(profile, base) {
   const b = clamp(num(base, 0), 0, 1)
@@ -35,7 +37,7 @@ export function personalLevel(profile, base) {
   if (b <= 0) return 0
   const low = toDb(p.floor) + 3, mid = toDb(p.background), high = toDb(p.ceiling) - 1
   const lo = Math.min(low, mid), hi = Math.max(high, mid)
-  const d = b <= 0.5 ? lo + (mid - lo) * (b / 0.5) : mid + (hi - mid) * ((b - 0.5) / 0.5)
+  const d = b <= 0.5 ? Math.max(lo, mid + 20 * Math.log10(b / 0.5)) : mid + (hi - mid) * ((b - 0.5) / 0.5)
   return clamp(fromDb(d), 0, 1)
 }
 
