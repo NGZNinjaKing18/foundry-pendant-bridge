@@ -857,6 +857,9 @@ export function normalizeMenus(raw) {
     times: list(r.times).map((t, k) => normalizeTime(t, k, ids)).filter(Boolean).slice(0, LIMITS.times),
     sky: normalizeSky(r.sky),
     live: normalizeLive(r.live),
+    // The Foundry actors linked to a RealmScreen character (filled in when RealmScreen sends): My characters
+    // shows only these. null = not known (an older RealmScreen) → every owned actor.
+    linked: Array.isArray(r.linked) ? [...new Set(r.linked.map(x => str(x, 64)).filter(Boolean))].slice(0, 2000) : null,
   }
 }
 

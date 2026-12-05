@@ -111,9 +111,13 @@ async function run(btn) {
 // ── My characters: a fanned hand of cards, one per actor this account owns ──
 let hand = null   // { el, close } while the hand is out
 
-/** The actors to deal: the player's own (their assigned character first); the DM gets the players' characters. */
+/** The actors to deal: the player's own that RealmScreen links to a character (their assigned one first); the DM gets
+ *  the players' linked characters. */
 function handActors() {
-  const all = [...(game.actors ?? [])]
+  let all = [...(game.actors ?? [])]
+  // only actors RealmScreen has linked to one of its characters (the list comes with the menus)
+  const linked = cfg().linked
+  if (Array.isArray(linked)) { const ok = new Set(linked); all = all.filter(a => ok.has(a.id)) }
   const gm = !!game.user?.isGM
   let list = gm ? all.filter(a => a.hasPlayerOwner && a.type === "character") : all.filter(a => a.isOwner)
   if (!gm && list.some(a => a.type === "character")) list = list.filter(a => a.type === "character")
