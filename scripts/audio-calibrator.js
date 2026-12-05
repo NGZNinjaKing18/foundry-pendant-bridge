@@ -96,7 +96,7 @@ export function sceneWords(s) {
   const n = STEPS.findIndex(([k]) => k === s.step) + 1
   const head = n ? `Step ${n} of 3` : ""
   if (s.step === "done") return { head: "", title: "All set", help: ["Save to use these levels for Foundry's music and sounds,", "and for the music RealmScreen sends you."], go: "Save" }
-  if (s.step === "background") return { head, title: "Background", help: [`${s.tone ? "A tone" : "Music"} is playing. Make it as loud as background music should be —`, "there, but easy to talk over. Then press Next."], go: "Next" }
+  if (s.step === "background") return { head, title: "Background", help: [`Make the ${s.tone ? "tone" : "music"} playing as loud as background music should be,`, "while not too loud to talk over and hear others. Then press Next."], go: "Next" }
   if (s.step === "floor") {
     if (s.phase === "again") return { head, title: "Can't hear", help: ["Good. Once more — it starts silent again."], go: "", tally: "Try 2 of 2" }
     if (s.phase === "rising") return { head, title: "Can't hear", help: ["Listen… press the moment you can hear the tone."], go: "I hear it", tally: `Try ${s.runs.length + 1} of 2` }
