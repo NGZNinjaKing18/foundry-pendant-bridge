@@ -29,7 +29,7 @@ export const FONT_LABEL = { garineldo: 'Garineldo', garineldo1: 'Garineldo No. 1
 export const ENTRY_TYPES = ['none', 'fade', 'rise', 'drop', 'left', 'right', 'zoom']
 export const REPEATS = ['loop', 'bounce', 'once']
 export const ALIGNS = ['left', 'center', 'right']
-export const LIMITS = { menus: 24, layers: 40, keys: 12, buttons: 10, times: 24, label: 40, texts: 16, spots: 12, glows: 12 }
+export const LIMITS = { menus: 24, layers: 40, slides: 60, keys: 12, buttons: 10, times: 24, label: 40, texts: 16, spots: 12, glows: 12 }
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -59,8 +59,42 @@ function normalizeKey(k) {
   return { t: num(k.t, 0, 600, 0), x: num(k.x, -400, 400, 0), y: num(k.y, -400, 400, 0), s: num(k.s, 1, 1000, 100), r: num(k.r, -3600, 3600, 0), o: num(k.o, 0, 100, 100) }
 }
 
+/* ── slideshow: ONE layer holding many pictures that take turns, each with its own caption ── */
+export const SLIDE_MOVES = ['in', 'up', 'down', 'left', 'right', 'none']
+export const SLIDE_MOVE_LABEL = { in: 'Push in', up: 'Rise', down: 'Sink', left: 'Drift left', right: 'Drift right', none: 'Still' }
+const MOVE_POSE = { in: [0, 0, 106], up: [0, -2.2, 103], down: [0, 2, 103], left: [-2.4, 0, 103], right: [2.4, 0, 103], none: [0, 0, 100] }
+export const CAPTION_DEFAULT = { on: true, x: 72, y: 84, size: 3.4, font: 'garineldo', color: '#f4ead2', line: '#eadfc4', accent: '#d0b040', backing: 70 }
+function normalizeSlide(sl, k) {
+  if (!isObj(sl)) return null
+  const src = str(sl.src, 600)
+  if (!src) return null
+  return {
+    id: ident(sl.id, k, 'sl'), src, name: str(sl.name, 60),
+    x: num(sl.x, -300, 300, 50), y: num(sl.y, -300, 300, 0), w: num(sl.w, 1, 600, 40),
+    move: pick(sl.move, SLIDE_MOVES, 'in'),
+    title: str(sl.title, 60), line: str(sl.line, 120),
+  }
+}
+function normalizeSlides(l, k) {
+  const sh = isObj(l.show) ? l.show : {}, c = isObj(l.caption) ? l.caption : {}, e = isObj(l.enter) ? l.enter : {}
+  return {
+    id: ident(l.id, k, 'l'), kind: 'slides', src: '', name: str(l.name, 60) || 'Slideshow', depth: num(l.depth, -100, 100, 0),
+    x: 0, y: 0, w: 100, r: 0, o: num(l.o, 0, 100, 100),
+    enter: { type: pick(e.type, ENTRY_TYPES, 'fade'), delay: num(e.delay, 0, 30, 0), dur: num(e.dur, 0.05, 30, 0.8) },
+    motion: { keys: [], loop: 4, repeat: 'loop', smooth: true },
+    show: { dur: num(sh.dur, 3, 60, 10), fade: num(sh.fade, 0.3, 10, 3) },
+    caption: {
+      on: c.on !== false, x: num(c.x, 0, 100, CAPTION_DEFAULT.x), y: num(c.y, 0, 100, CAPTION_DEFAULT.y), size: num(c.size, 1, 12, CAPTION_DEFAULT.size),
+      font: pick(c.font, FONTS, CAPTION_DEFAULT.font), color: colour(c.color, CAPTION_DEFAULT.color), line: colour(c.line, CAPTION_DEFAULT.line),
+      accent: colour(c.accent, CAPTION_DEFAULT.accent), backing: num(c.backing, 0, 100, CAPTION_DEFAULT.backing),
+    },
+    slides: list(l.slides).map(normalizeSlide).filter(Boolean).slice(0, LIMITS.slides),
+  }
+}
+
 function normalizeLayer(l, k) {
   if (!isObj(l)) return null
+  if (l.kind === 'slides') return normalizeSlides(l, k)
   const src = str(l.src, 600)
   if (!src) return null
   const e = isObj(l.enter) ? l.enter : {}
@@ -826,12 +860,17 @@ export function normalizeMenus(raw) {
 
 /** Every file the menus use, for the uploader. */
 export function menuFiles(raw) {
-  return [...new Set(normalizeMenus(raw).menus.flatMap(m => [...m.layers.map(l => l.src), m.music.src, m.sounds.hover, m.sounds.click].filter(Boolean)))]
+  return [...new Set(normalizeMenus(raw).menus.flatMap(m => [...layerFiles(m), m.music.src, m.sounds.hover, m.sounds.click].filter(Boolean)))]
+}
+
+/** The picture / video files of one menu's layers (a slideshow's pictures included). */
+export function layerFiles(menu) {
+  return menu.layers.flatMap(l => (l.kind === 'slides' ? l.slides.map(x => x.src) : [l.src])).filter(Boolean)
 }
 
 /** The fonts the menus' buttons use (not Foundry's own). */
 export function menuFonts(raw) {
-  return [...new Set(normalizeMenus(raw).menus.map(m => m.buttons.font).filter(f => f !== 'foundry'))]
+  return [...new Set(normalizeMenus(raw).menus.flatMap(m => [m.buttons.font, ...m.layers.filter(l => l.kind === 'slides').map(l => l.caption.font)]).filter(f => f !== 'foundry'))]
 }
 
 /* ── when ───────────────────────────────────────────────────────────────── */
@@ -954,4 +993,86 @@ export function motionFrames(layer) {
       delay: (layer.enter.type === 'none' ? 0 : layer.enter.delay + layer.enter.dur) * 1000,
     },
   }
+}
+
+/* ── slideshow drawing (Foundry and the editor both use this) ─────────────── */
+
+/** Keyframes for slide i of n: fades in, drifts its own way while it shows, fades out; the loop is n × dur. */
+export function slideKeys(i, n, show, move) {
+  const D = show.dur, F = Math.min(show.fade, D / 2), P = n * D, s = i * D
+  const [mx, my, ms] = MOVE_POSE[move] || MOVE_POSE.in
+  const k = (t, o, f) => ({ t, x: +(mx * f).toFixed(2), y: +(my * f).toFixed(2), s: +(100 + (ms - 100) * f).toFixed(2), r: 0, o })
+  if (n === 1) return [k(0, 100, 0), k(D, 100, 1)]
+  if (i === 0) return [k(0, 100, 0.15), k(D - F, 100, 0.85), k(D, 0, 1), k(P - F, 0, 0), k(P, 100, 0.15)]
+  return [k(0, 0, 0), k(s - F, 0, 0), k(s, 100, 0.15), k(s + D - F, 100, 0.85), k(s + D, 0, 1), k(P, 0, 0)]
+}
+/** The caption's opacity: in a beat after its picture, out with it. */
+export function captionKeys(i, n, show) {
+  const D = show.dur, F = Math.min(show.fade, D / 2), P = n * D, s = i * D, k = (t, o) => ({ t, x: 0, y: 0, s: 100, r: 0, o })
+  if (n === 1) return [k(0, 100), k(D, 100)]
+  if (i === 0) return [k(0, 100), k(D - F, 100), k(Math.min(D, D - F + 2), 0), k(Math.max(P - F + 1.5, D), 0), k(P, 100)]
+  return [k(0, 0), k(Math.max(0, s - F + 1.5), 0), k(s + 0.5, 100), k(s + D - F, 100), k(Math.min(s + D, s + D - F + 2), 0), k(P, 0)]
+}
+function keysToFrames(keys, P) {
+  return keys.map(k => ({ offset: Math.min(1, k.t / P), easing: 'ease-in-out', ...poseStyle(k) }))
+}
+
+/**
+ * Draw a slideshow layer into `host` (a box that fills the 16:9 menu).
+ *   urlOf(src) → what the img can load · family → the caption's CSS font-family
+ *   still = a slide index to show on its own, unmoving (the editor while editing); null = run the show
+ * → stop() that removes it.
+ */
+export function buildSlides(host, layer, { urlOf = (r) => r, family = 'serif', still = null, delay = 0 } = {}) {
+  const n = layer.slides.length, P = n * layer.show.dur, c = layer.caption
+  const els = [], anims = []
+  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  layer.slides.forEach((sl, i) => {
+    if (still != null && i !== still) return
+    const pic = document.createElement('div')
+    pic.className = 'pbm-slide'; pic.dataset.slide = sl.id
+    Object.assign(pic.style, { position: 'absolute', left: `${sl.x}%`, top: `${sl.y}%`, width: `${sl.w}%`, transformOrigin: '50% 50%', pointerEvents: 'none' })
+    const img = document.createElement('img')
+    img.alt = ''; img.decoding = 'async'; img.draggable = false; img.src = urlOf(sl.src)
+    Object.assign(img.style, { display: 'block', width: '100%', height: 'auto', userSelect: 'none' })
+    pic.appendChild(img); host.appendChild(pic); els.push(pic)
+    let cap = null
+    if (c.on && (sl.title || sl.line)) {
+      cap = document.createElement('div')
+      cap.className = 'pbm-caption'
+      const sz = c.size
+      Object.assign(cap.style, {
+        position: 'absolute', left: `${c.x}%`, top: `${c.y}%`, translate: '-50% 0', textAlign: 'center', whiteSpace: 'nowrap', pointerEvents: 'none',
+        fontFamily: family, color: c.color, padding: `${sz * 0.35}cqh ${sz * 1.6}cqh ${sz * 0.45}cqh`,
+        background: c.backing ? `radial-gradient(closest-side, rgba(8,4,5,${(c.backing / 100) * 0.85}), rgba(8,4,5,${(c.backing / 100) * 0.5}) 60%, transparent)` : 'none',
+        textShadow: '0 0 .5em rgba(0,0,0,.95), 0 .06em .14em rgba(0,0,0,.95)',
+      })
+      if (sl.title) {
+        const t = document.createElement('div'); t.textContent = sl.title
+        Object.assign(t.style, { fontSize: `${sz}cqh`, lineHeight: '1.1', letterSpacing: '.06em' })
+        cap.appendChild(t)
+      }
+      if (sl.title && sl.line) {
+        const r = document.createElement('div')
+        Object.assign(r.style, { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: `${sz * 0.25}cqh`, margin: `${sz * 0.14}cqh 0 ${sz * 0.12}cqh` })
+        const bar = () => { const e = document.createElement('div'); Object.assign(e.style, { width: `${sz * 2.6}cqh`, height: '1px', background: c.accent, opacity: '.85' }); return e }
+        const d = document.createElement('div')
+        Object.assign(d.style, { width: `${sz * 0.22}cqh`, height: `${sz * 0.22}cqh`, background: c.accent, transform: 'rotate(45deg)' })
+        r.append(bar(), d, bar())
+        cap.appendChild(r)
+      }
+      if (sl.line) {
+        const ln = document.createElement('div'); ln.textContent = sl.line
+        Object.assign(ln.style, { fontSize: `${sz * 0.5}cqh`, lineHeight: '1.25', letterSpacing: '.05em', color: c.line })
+        cap.appendChild(ln)
+      }
+      host.appendChild(cap); els.push(cap)
+    }
+    if (still != null || reduced || typeof pic.animate !== 'function' || n < 1) return
+    const timing = { duration: P * 1000, iterations: Infinity, fill: 'both', delay }
+    anims.push(pic.animate(keysToFrames(slideKeys(i, n, layer.show, sl.move), P), timing))
+    if (cap) anims.push(cap.animate(keysToFrames(captionKeys(i, n, layer.show), P), timing))
+  })
+  // a still slide: show it plainly, fully in
+  return () => { anims.forEach(a => { try { a.cancel() } catch { /* gone */ } }); els.forEach(e => e.remove()) }
 }

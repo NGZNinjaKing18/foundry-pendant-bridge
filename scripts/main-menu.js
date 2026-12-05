@@ -18,7 +18,7 @@
 // Model: scripts/main-menu-model.js (a copy of pendant-home src/shared/mainMenu.mjs).
 // ──────────────────────────────────────────────────────────────
 
-import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, textWords, textCss, GM_ONLY_ACTIONS, buttonDecoStyle, buttonDecoSides, textDecoStyle, startFrame, startReact, leaveMenu, startSounds, onlineRows, lockAt, clockLabel } from "./main-menu-model.js"
+import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, textWords, textCss, GM_ONLY_ACTIONS, buttonDecoStyle, buttonDecoSides, textDecoStyle, startFrame, startReact, leaveMenu, startSounds, onlineRows, lockAt, clockLabel, buildSlides } from "./main-menu-model.js"
 import { openCalendar } from "./calendar.js"
 import { askMenuStart } from "./campaigns.js"
 
@@ -112,6 +112,7 @@ async function run(btn) {
 
 // ── drawing ───────────────────────────────────────────────────
 function layerEl(l, z) {
+  if (l.kind === "slides") return slidesEl(l, z)
   const outer = document.createElement("div")
   outer.className = "pbm-layer"
   outer.dataset.layer = l.id
@@ -138,6 +139,21 @@ function layerEl(l, z) {
     const mf = motionFrames(l)
     if (mf) move.animate(mf.frames, mf.timing)
   }
+  return outer
+}
+
+// A slideshow: one layer, its pictures take turns (each with its own caption) — drawn by the shared model.
+function slidesEl(l, z) {
+  const outer = document.createElement("div")
+  outer.className = "pbm-layer pbm-slides"
+  outer.dataset.layer = l.id
+  Object.assign(outer.style, { left: "0", top: "0", width: "100%", height: "100%", zIndex: String(z), opacity: String(l.o / 100) })
+  const still = matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  if (!still && typeof outer.animate === "function") {
+    const ef = entryFrames(l)
+    if (ef) outer.animate(ef, { duration: l.enter.dur * 1000, delay: l.enter.delay * 1000, easing: "cubic-bezier(.2,.7,.2,1)", fill: "backwards" })
+  }
+  buildSlides(outer, l, { family: fontStack(l.caption.font) })
   return outer
 }
 
