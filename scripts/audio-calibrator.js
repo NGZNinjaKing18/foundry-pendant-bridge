@@ -2,7 +2,7 @@
 //
 // What the main menu's Settings button opens: a small calibration scene in the menu's own look (its button
 // font and colours, the caption rule). Three steps, one at a time — Can't hear · Background · Too loud — each with
-// a quiet → loud meter that fills with the sound playing now, plain words on what will happen, and one button:
+// plain words on what will happen and one button (a quiet → loud meter only on Background — during the rising tests a bar would let people press by eye, not ear):
 //   Can't hear   Start → a soft steady chord rises from silence → "I hear it" — twice, after a slightly random wait
 //                (rising from silence is how hearing tests find the edge; two runs steady it)
 //   Background   the menu's own music plays; Quieter / Louder (or ← →) → Next
@@ -96,7 +96,7 @@ export function sceneWords(s) {
   const n = STEPS.findIndex(([k]) => k === s.step) + 1
   const head = n ? `Step ${n} of 3` : ""
   if (s.step === "done") return { head: "", title: "All set", help: ["Save to use these levels for Foundry's music and sounds,", "and for the music RealmScreen sends you."], go: "Save" }
-  if (s.step === "background") return { head, title: "Background", help: ["Music is playing. Make it as loud as background music should be —", "there, but easy to talk over. Then press Next."], go: "Next" }
+  if (s.step === "background") return { head, title: "Background", help: [`${s.tone ? "A tone" : "Music"} is playing. Make it as loud as background music should be —`, "there, but easy to talk over. Then press Next."], go: "Next" }
   if (s.step === "floor") {
     if (s.phase === "again") return { head, title: "Can't hear", help: ["Good. Once more — it starts silent again."], go: "", tally: "Try 2 of 2" }
     if (s.phase === "rising") return { head, title: "Can't hear", help: ["Listen… press the moment you can hear the tone."], go: "I hear it", tally: `Try ${s.runs.length + 1} of 2` }
@@ -109,12 +109,14 @@ export function sceneWords(s) {
 /** The scene's markup (exported for the harness preview). */
 export function sceneHTML(s) {
   const w = sceneWords(s)
-  const fill = s.now == null ? 0 : gainToPos(s.now) * 100
   const adjust = s.step === "background"
-  const meter = s.step === "done" ? "" : `
+  const fill = adjust ? gainToPos(s.p.background) * 100 : 0
+  // the meter only where the player sets a level by hand: during the rising tests a filling bar would let them
+  // press by eye instead of by ear
+  const meter = !adjust ? "" : `
       <div class="pb-sl-meter-row">
         ${adjust ? `<button type="button" class="pb-sl-nudge" data-act="down">Quieter</button>` : ""}
-        <div class="pb-sl-meter${s.phase === "rising" ? " is-live" : ""}" aria-hidden="true">
+        <div class="pb-sl-meter" aria-hidden="true">
           <span class="pb-sl-fill" style="width:${fill.toFixed(2)}%"></span>
           <span class="pb-sl-ends"><i>Quiet</i><i>Loud</i></span>
         </div>
@@ -161,31 +163,29 @@ export function openSoundLevels() {
   const sound = new TestSound()
   const was = getProfile()
   // step: floor · background · ceiling · done   phase: ready · rising · again
-  const s = { p: was.set ? was : normalizeProfile(PROFILE_DEFAULT), step: "floor", phase: "ready", now: 0, done: [], runs: [], timer: null }
-  let raf = 0
+  const s = { p: was.set ? was : normalizeProfile(PROFILE_DEFAULT), step: "floor", phase: "ready", done: [], runs: [], timer: null }
   const paint = () => { root.innerHTML = sceneHTML(s) }
-  const meter = () => { const f = root.querySelector(".pb-sl-fill"); if (f) f.style.width = `${(s.now == null ? 0 : gainToPos(s.now) * 100).toFixed(2)}%` }
-  const follow = () => { cancelAnimationFrame(raf); const tick = () => { if (s.phase !== "rising") return; s.now = sound.gain; meter(); raf = requestAnimationFrame(tick) }; raf = requestAnimationFrame(tick) }
-  const halt = () => { clearTimeout(s.timer); cancelAnimationFrame(raf) }
+  const meter = () => { const f = root.querySelector(".pb-sl-fill"); if (f) f.style.width = `${(gainToPos(s.p.background) * 100).toFixed(2)}%` }
+  const halt = () => clearTimeout(s.timer)
   const finish = (k) => { s.done = [...new Set([...s.done, k])] }
   // the next step not yet done (in order), else the end
   const nextStep = () => STEPS.map(([k]) => k).find(k => !s.done.includes(k)) || "done"
 
   const goTo = async (k) => {
     halt(); s.step = k; s.phase = "ready"; s.runs = []; s.armed = false
-    if (k === "background") { await sound.use("music"); s.now = s.p.background; sound.set(s.p.background, 0.4) }
-    else { s.now = k === "done" ? null : 0; sound.set(0, 0.3) }
+    if (k === "background") { await sound.use("music"); s.tone = sound.kind !== "music"; sound.set(s.p.background, 0.4) }
+    else sound.set(0, 0.3)
     paint()
   }
   const rise = async () => {
     await sound.use("chord")
     s.phase = "rising"; s.armed = false
     const [a, b, secs] = s.step === "floor" ? [0.0008, 0.35, 16] : [Math.max(s.p.background, 0.02), 1, 14]
-    sound.set(s.step === "floor" ? 0 : a, 0.02); s.now = s.step === "floor" ? 0 : a
+    sound.set(s.step === "floor" ? 0 : a, 0.02)
     paint()
     // can't hear: a short, slightly random wait so nobody can press on a beat
     s.timer = setTimeout(() => {
-      s.armed = true; sound.rise(a, b, secs); follow()
+      s.armed = true; sound.rise(a, b, secs)
       s.timer = setTimeout(go, secs * 1000 + 300)   // reached the top with no press: take the top
     }, s.step === "floor" ? 400 + Math.random() * 1400 : 250)
   }
@@ -194,7 +194,7 @@ export function openSoundLevels() {
     if (s.step === "background") { finish("background"); return goTo(nextStep()) }
     if (s.phase === "ready") return rise()
     if (s.phase !== "rising" || !s.armed) return   // pressed before the tone began: ignore it
-    const heard = sound.hold(); halt(); s.now = heard
+    const heard = sound.hold(); halt()
     if (s.step === "floor") {
       sound.set(0, 0.05); s.runs.push(heard)
       if (s.runs.length < 2) { s.phase = "again"; paint(); s.timer = setTimeout(rise, 1400); return }
@@ -205,7 +205,7 @@ export function openSoundLevels() {
     s.p = setMark(s.p, "ceiling", tooLoudToCeiling(heard)); finish("ceiling")
     return goTo(nextStep())
   }
-  const setBackground = (g) => { s.p = setMark(s.p, "background", g); s.now = s.p.background; sound.set(s.p.background); meter() }
+  const setBackground = (g) => { s.p = setMark(s.p, "background", g); sound.set(s.p.background); meter() }
   const nudge = (dir) => setBackground(posToGain(gainToPos(s.p.background) + dir * NUDGE))
   const close = async (save) => {
     halt()
@@ -223,14 +223,13 @@ export function openSoundLevels() {
   }
   const onKey = (e) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false) }
-    else if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (root.querySelector(".pb-sl-go:not([hidden])")) go() }
+    else if (e.key === " " || e.key === "Enter") { if (e.repeat) { e.preventDefault(); return } e.preventDefault(); e.stopPropagation(); if (root.querySelector(".pb-sl-go:not([hidden])")) go() }
     else if (s.step === "background" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); e.stopPropagation(); nudge(e.key === "ArrowRight" ? 1 : -1) }
   }
   root.addEventListener("click", (e) => {
     const a = e.target.closest("[data-act]")?.dataset.act
     if (a === "go") go(); else if (a === "close") close(false); else if (a === "up") nudge(1); else if (a === "down") nudge(-1)
     else if (a === "over") { s.done = []; goTo("floor") }
-    else if (e.target === root) close(false)
   })
   addEventListener("keydown", onKey, true)
   open = { close }
