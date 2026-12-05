@@ -1562,8 +1562,8 @@ function sortInventory() {
     let tags = []
     try { tags = a.getFlag(MOD, "tags") || [] } catch {}
     return {
-      id: a.id, name: a.name, type: a.type, folder: a.folder?.id || null,
-      img: resolveImg(a.img),
+      id: a.id, name: a.name, type: a.type, folder: a.folder?.id || null, sort: a.sort ?? 0,
+      img: resolveImg(a.img), tokenImg: resolveImg(a.prototypeToken?.texture?.src || "") || null,
       creatureType: (t && typeof t === "object" ? t.value : (typeof t === "string" ? t : null)) || null,
       subtype: (t && typeof t === "object" ? t.subtype : null) || null,
       cr: typeof d.cr === "number" ? d.cr : null,
@@ -1616,7 +1616,9 @@ function sortInventory() {
   let pins = [], recent = []
   try { const v = game.user?.getFlag?.(MOD, "scenePins"); if (Array.isArray(v)) pins = v } catch {}
   try { const v = game.settings.get(MOD, "sceneRecent"); if (Array.isArray(v)) recent = v } catch {}
-  return { folders, actors, scenes, maxDepth, sceneDir: { pins, recent } }
+  let actorTypes = []
+  try { actorTypes = (game.documentTypes?.Actor || []).filter(t => t !== "base").map(id => ({ id, label: game.i18n.localize(CONFIG.Actor?.typeLabels?.[id] || id) })) } catch {}
+  return { folders, actors, scenes, maxDepth, sceneDir: { pins, recent }, actorTypes }
 }
 
 /**
@@ -3676,6 +3678,109 @@ async function handleCommand(msg) {
       const next = msg.on ? (pins.includes(id) ? pins : [...pins, id]) : pins.filter(x => x !== id)
       await game.user.setFlag(MOD, "scenePins", next)
       return bridge.reply(msg.reqId, { type: "scene.pinned", pins: next })
+    }
+    // ── RealmScreen Actors page: Foundry's own right-click actions on an actor (ActorDirectory v14) ──
+    case "actor.sheet": {
+      const a = game.actors.get(msg.actorId)
+      if (!a) throw new Error("Actor not found: " + msg.actorId)
+      await a.sheet.render(true)
+      return bridge.reply(msg.reqId, { type: "actor.sheetOpened", id: a.id })
+    }
+    // Configure Ownership — an actor's or a folder's, on this GM's screen.
+    case "actor.ownership":
+    case "folder.ownership": {
+      if (!game.user?.isGM) throw new Error("Only the GM can change ownership")
+      const doc = msg.type === "folder.ownership" ? game.folders.get(msg.id) : game.actors.get(msg.actorId)
+      if (!doc) throw new Error("Not found")
+      const OC = foundry?.applications?.apps?.DocumentOwnershipConfig ?? globalThis.DocumentOwnershipConfig
+      await new OC({ document: doc }).render(true)
+      return bridge.reply(msg.reqId, { type: "ownership.opened", id: doc.id })
+    }
+    // View Character Artwork / View Token Artwork.
+    case "actor.art": {
+      const a = game.actors.get(msg.actorId)
+      if (!a) throw new Error("Actor not found: " + msg.actorId)
+      const src = msg.which === "token" ? a.prototypeToken?.texture?.src : a.img
+      if (!src) throw new Error("No picture")
+      const IP = foundry?.applications?.apps?.ImagePopout ?? globalThis.ImagePopout
+      await new IP({ src, uuid: a.uuid, window: { title: a.name } }).render(true)
+      return bridge.reply(msg.reqId, { type: "actor.artShown", id: a.id })
+    }
+    case "actor.export": {
+      const a = game.actors.get(msg.actorId)
+      if (!a) throw new Error("Actor not found: " + msg.actorId)
+      await a.exportToJSON()
+      return bridge.reply(msg.reqId, { type: "actor.exported", id: a.id })
+    }
+    case "actor.import": {
+      const a = game.actors.get(msg.actorId)
+      if (!a) throw new Error("Actor not found: " + msg.actorId)
+      a.importFromJSONDialog()
+      return bridge.reply(msg.reqId, { type: "actor.importing", id: a.id })
+    }
+    case "actor.duplicate": {
+      if (!game.user?.isGM) throw new Error("Only the GM can duplicate actors")
+      const a = game.actors.get(msg.actorId)
+      if (!a) throw new Error("Actor not found: " + msg.actorId)
+      const name = game.i18n?.format?.("DOCUMENT.CopyOf", { name: a.name })
+      const copy = await a.clone({ name: name && !name.includes("DOCUMENT.") ? name : `${a.name} (Copy)` }, { save: true, addSource: true })
+      return bridge.reply(msg.reqId, { type: "actor.duplicated", id: copy?.id || null, name: copy?.name || null })
+    }
+    // Make an actor in a folder: { name, actorType?, folder?, img?, tokenImg? }. No type → the system's default.
+    case "actor.make": {
+      if (!game.user?.isGM) throw new Error("Only the GM can make actors")
+      const types = (game.documentTypes?.Actor || []).filter(t => t !== "base")
+      const type = types.includes(msg.actorType) ? msg.actorType : (types.includes("npc") ? "npc" : types[0])
+      const data = { name: String(msg.name || "New Actor"), type }
+      if (msg.folder && game.folders.get(msg.folder)?.type === "Actor") data.folder = msg.folder
+      if (msg.img) data.img = msg.img
+      if (msg.tokenImg || msg.img) data.prototypeToken = { texture: { src: msg.tokenImg || msg.img } }
+      const actor = await Actor.create(data)
+      return bridge.reply(msg.reqId, { type: "actor.made", id: actor?.id || null })
+    }
+    // ── Token editor (RealmScreen Actors page › Edit token) ──
+    // actor.token: the prototype token exactly as Foundry stores it, plus what its pickers need.
+    case "actor.token": {
+      if (!game.user?.isGM) throw new Error("Only the GM can edit tokens")
+      const a = game.actors.get(msg.actorId)
+      if (!a) throw new Error("Actor not found: " + msg.actorId)
+      const token = a.prototypeToken.toObject()
+      let bars = []
+      try {
+        const TD = foundry?.documents?.TokenDocument ?? globalThis.TokenDocument
+        const tr = TD.getTrackedAttributes(a.system)
+        bars = (tr?.bar || []).map(p => p.join("."))
+      } catch {}
+      let placed = 0
+      for (const sc of game.scenes) for (const t of sc.tokens) if (t.actorId === a.id) placed++
+      const label = (o) => Object.entries(o || {}).map(([id, v]) => ({ id, label: game.i18n.localize(v?.label || v?.name || id) }))
+      return bridge.reply(msg.reqId, {
+        type: "actor.token", actorId: a.id, name: a.name, actorImg: resolveImg(a.img), origin: window.location.origin,
+        token, src: resolveImg(token.texture?.src || ""), ringSubject: resolveImg(token.ring?.subject?.texture || ""),
+        bars, placed, gridDistance: canvas?.scene?.grid?.distance ?? game.system?.grid?.distance ?? 5, gridUnits: game.system?.grid?.units || "ft",
+        visionModes: label(CONFIG.Canvas?.visionModes), lightAnimations: label(CONFIG.Canvas?.lightAnimations),
+        ringOn: !!CONFIG.Token?.ring,
+      })
+    }
+    // actor.token.apply: { actorId, changes (a diff of the prototype token), placed? } — placed = also change this
+    // actor's tokens already on scenes (never their position, name-link or actor).
+    case "actor.token.apply": {
+      if (!game.user?.isGM) throw new Error("Only the GM can edit tokens")
+      const a = game.actors.get(msg.actorId)
+      if (!a) throw new Error("Actor not found: " + msg.actorId)
+      const ch = msg.changes || {}
+      if (Object.keys(ch).length) await a.update({ prototypeToken: ch })
+      let placed = 0
+      if (msg.placed) {
+        // the whole prototype (Apply to placed tokens), minus what belongs to each placed token
+        const keep = a.prototypeToken.toObject()
+        for (const k of ["x", "y", "actorId", "actorLink", "elevation", "sort", "_id", "name", "randomImg", "appendNumber", "prependAdjective"]) delete keep[k]
+        for (const sc of game.scenes) {
+          const ups = sc.tokens.filter(t => t.actorId === a.id).map(t => ({ _id: t.id, ...foundry.utils.deepClone(keep) }))
+          if (ups.length) { await sc.updateEmbeddedDocuments("Token", ups); placed += ups.length }
+        }
+      }
+      return bridge.reply(msg.reqId, { type: "actor.tokenApplied", actorId: a.id, token: a.prototypeToken.toObject(), src: resolveImg(a.prototypeToken.texture?.src || ""), placed })
     }
     case "folder.delete": {
       if (!game.user?.isGM) throw new Error("Only the GM can delete folders")
