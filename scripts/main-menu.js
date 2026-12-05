@@ -484,23 +484,32 @@ export function menuMusicStatus() {
     ok: true, showing: shownId, previewing, playlistVolume: musicVolume(), lastPlay,
     clicked: navigator.userActivation ? navigator.userActivation.hasBeenActive : null,
     tune: el ? { src: tune.src, paused: el.paused, time: Math.round(el.currentTime * 10) / 10, volume: Math.round(el.volume * 100) / 100,
-      readyState: el.readyState, networkState: el.networkState, error: el.error ? el.error.code + " " + (el.error.message || "") : null } : null,
+      readyState: el.readyState, networkState: el.networkState, done: tune.done, log: tune.log, error: el.error ? el.error.code + " " + (el.error.message || "") : null } : null,
   }
 }
 function playMusic(mu) {
   if (!mu?.src) return stopMusic()
-  const target = Math.max(0, Math.min(1, (mu.volume / 100) * musicVolume()))
-  if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; fadeTo(tune, target, 1); return }   // same track: keep playing
+  // The menu's own volume only: it plays whatever the account has set for Foundry's music.
+  const target = Math.max(0, Math.min(1, mu.volume / 100))
+  if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; tune.target = target; if (!tune.el.paused) fadeTo(tune, target, 1); else tune.start(); return }   // same track: keep playing
   stopMusic()
   const el = new Audio(mu.src)
   el.loop = mu.loop; el.volume = 0; el.preload = "auto"
-  const t = tune = { src: mu.src, el, fade: null }
-  const start = () => {
-    if (tune !== t) return
-    el.play().then(() => { off(); lastPlay = "playing"; fadeTo(t, target, mu.fade) }).catch((e) => { lastPlay = String(e?.name || e) /* NotAllowedError = waits for the first click or key */ })
+  const t = tune = { src: mu.src, el, fade: null, target, done: false, ours: false, log: [] }
+  const note = (w) => { t.log.push(`${Math.round(performance.now() / 100) / 10}s ${w}`); if (t.log.length > 30) t.log.shift() }
+  // who pauses it: our own stop, or someone else (another script calling pause(), or the browser itself)
+  const pause0 = el.pause.bind(el)
+  el.pause = () => { note("pause() by " + (t.ours ? "the menu" : (new Error().stack || "").split(String.fromCharCode(10)).slice(2, 5).map(x => x.trim()).join(" < "))); return pause0() }
+  for (const ev of ["play", "playing", "pause", "ended", "stalled", "error", "abort", "emptied"]) el.addEventListener(ev, () => note(ev))
+  el.addEventListener("ended", () => { if (!el.loop) t.done = true })   // a play-once track stays finished
+  // paused by anyone but the menu while it's up: start it again
+  el.addEventListener("pause", () => { if (tune === t && !t.ours && !t.done) setTimeout(() => { if (tune === t && el.paused && !t.done) start() }, 400) })
+  const start = t.start = () => {
+    if (tune !== t || t.done || !el.paused) return
+    el.play().then(() => { lastPlay = "playing"; fadeTo(t, t.target, mu.fade) }).catch((e) => { lastPlay = String(e?.name || e) /* NotAllowedError = waits for a click or key */ })
   }
-  // Browsers (and Foundry itself) only start sound once the player has clicked or pressed a key — the click on
-  // Foundry's Join Game usually counts (same site); if not, the first click or key here starts it.
+  // Browsers only start sound once the player has clicked or pressed a key; while the menu is up every click or
+  // key (re)starts it if it isn't playing — the listeners stay until the music stops.
   const EVENTS = ["pointerdown", "pointerup", "keydown", "contextmenu", "auxclick"]
   const off = () => { for (const ev of EVENTS) document.removeEventListener(ev, start, true) }
   t.off = off
@@ -512,6 +521,7 @@ function stopMusic(secs = 1.5) {
   tune = null
   if (!t) return
   t.off?.()
+  t.ours = true
   fadeTo(t, 0, secs, () => { t.el.pause(); t.el.removeAttribute("src"); t.el.load() })
 }
 
