@@ -1,6 +1,6 @@
 /* Sound levels (scripts/audio-calibrator.js): a calibration scene in the main menu's own look — its button font
    and colours (--pbm-color / --pbm-hover / --pbm-glow, copied from the menu), the caption rule with its diamond.
-   One step at a time: where you are, plain words, one button; a quiet → loud meter only on Background. No frame. */
+   One step at a time, each the same: where you are, plain words, Quieter / Louder on a quiet → loud meter, Next. No frame. */
 #pb-sound-levels { position: fixed; inset: 0; z-index: 99; display: grid; place-items: center; container-type: size; cursor: default;
   color: var(--pbm-color, #e8e2d2); background: radial-gradient(ellipse 55% 50% at 50% 50%, rgba(0, 0, 0, .86), rgba(0, 0, 0, .74) 60%, rgba(0, 0, 0, .62)); backdrop-filter: blur(3px);
   animation: pb-sl-in .45s ease both; transition: opacity .35s ease; }
@@ -22,7 +22,6 @@
 #pb-sound-levels .pb-sl-dots i.is-set { background: var(--pbm-color); }
 #pb-sound-levels .pb-sl-dots i.is-on { background: var(--pbm-hover); border-color: var(--pbm-hover); box-shadow: 0 0 calc(1.6cqh * var(--pbm-glow, .45)) var(--pbm-hover); }
 #pb-sound-levels .pb-sl-name { font-size: 4.2cqh; line-height: 1; margin-top: -1.4cqh; color: var(--pbm-hover); display: flex; align-items: baseline; gap: 1.6cqh; }
-#pb-sound-levels .pb-sl-tally { font-size: 2cqh; color: var(--pbm-color); opacity: .6; }
 #pb-sound-levels .pb-sl-help { font-size: 2.4cqh; line-height: 1.45; text-align: center; opacity: .88; min-height: 7cqh; margin-top: -1cqh; }
 
 /* the meter: quiet (left) → loud (right), even steps of loudness; fills with what's playing now */
@@ -35,22 +34,18 @@
 #pb-sound-levels .pb-sl-ends { position: absolute; left: 0; right: 0; top: calc(100% + .8cqh); display: flex; justify-content: space-between;
   font-size: 1.8cqh; opacity: .5; pointer-events: none; }
 #pb-sound-levels .pb-sl-ends i { font-style: normal; }
-#pb-sound-levels .pb-sl-nudge { font-size: 2.8cqh; padding: .6cqh 1.4cqh; white-space: nowrap; opacity: .85;
+#pb-sound-levels .pb-sl-nudge { user-select: none; touch-action: none; font-size: 2.8cqh; padding: .6cqh 1.4cqh; white-space: nowrap; opacity: .85;
   border: 1px solid color-mix(in srgb, var(--pbm-color) 40%, transparent); transition: opacity .2s ease, color .2s ease, border-color .2s ease; }
 #pb-sound-levels .pb-sl-nudge:hover, #pb-sound-levels .pb-sl-nudge:focus-visible { opacity: 1; color: var(--pbm-hover); border-color: var(--pbm-hover); }
 
 /* the one thing to do now */
 #pb-sound-levels .pb-sl-step { display: flex; flex-direction: column; align-items: center; gap: .8cqh; min-height: 11cqh; margin-top: 2cqh; }
 #pb-sound-levels .pb-sl-key { font-size: 1.8cqh; font-style: italic; opacity: .5; }
-#pb-sound-levels .pb-sl-key[hidden] { display: block; visibility: hidden; }
-#pb-sound-levels .pb-sl-go[hidden] { display: block; visibility: hidden; }
 #pb-sound-levels .pb-sl-go { font-size: 5.6cqh; line-height: 1.1; transition: color .25s ease, transform .25s ease, text-shadow .25s ease; }
 #pb-sound-levels .pb-sl-go:hover, #pb-sound-levels .pb-sl-go:focus-visible { color: var(--pbm-hover); transform: scale(1.04);
   text-shadow: 0 0 calc(.9em * var(--pbm-glow, .45)) color-mix(in srgb, var(--pbm-hover) 80%, transparent), 0 0 .5em rgba(0, 0, 0, .55); }
-#pb-sound-levels .pb-sl-go.is-live { color: var(--pbm-hover); animation: pb-sl-live 1.6s ease-in-out infinite; }
-@keyframes pb-sl-live { 50% { text-shadow: 0 0 calc(1.2em * var(--pbm-glow, .45)) var(--pbm-hover), 0 0 .5em rgba(0, 0, 0, .55); } }
 
 #pb-sound-levels .pb-sl-foot { display: flex; gap: 6cqh; font-size: 2.9cqh; }
 #pb-sound-levels .pb-sl-foot button { opacity: .8; transition: opacity .2s ease, color .2s ease; }
 #pb-sound-levels .pb-sl-foot button:hover, #pb-sound-levels .pb-sl-foot button:focus-visible { opacity: 1; color: var(--pbm-hover); }
-@media (prefers-reduced-motion: reduce) { #pb-sound-levels, #pb-sound-levels .pb-sl-go.is-live { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #pb-sound-levels { animation: none; } }
