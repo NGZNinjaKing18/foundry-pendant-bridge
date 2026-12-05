@@ -454,6 +454,7 @@ function draw(menu, c) {
   shownMenu = menu
   document.body.classList.add("pb-menu-on")
   shownId = menu.id
+  announceMenu(true)
   try { playMusic(menu.music) } catch (e) { console.warn("[pendant-bridge] main menu music", e) }
 }
 
@@ -559,6 +560,7 @@ export function closeMainMenu() {
   shownId = null
   document.getElementById(ROOT)?.remove()
   document.body.classList.remove("pb-menu-on")
+  announceMenu(false)
 }
 
 export const mainMenuShowing = () => shownId != null
@@ -607,6 +609,49 @@ Hooks.once("init", () => {
 
 // The music starts at "setup" (world settings in), well before "ready" (which waits for the scene to load);
 // showing the menu at "ready" then carries on with the same track.
+// ── who is on the main menu, and the DM pulling a player out of it ──
+// Each screen says over the module socket when its menu opens or closes ("mainmenu.here"); a DM's screen keeps the
+// list (asking everyone when it loads) and adds "Pull out of the main menu" to the right-click on a name in
+// Foundry's Players list, like its own "Pull to Scene". The player's screen then closes its menu, as Bypass does.
+const CHANNEL = `module.${MOD}`
+const onMenu = new Set()        // DM screen: user ids whose menu is up
+let lastSaid = null
+function announceMenu(on) {
+  if (lastSaid === on && on === false) return
+  lastSaid = on
+  try { game.socket?.emit(CHANNEL, { t: "mainmenu.here", user: game.user?.id, on: !!on }) } catch { /* socket not ready */ }
+}
+function onMenuSocket(m) {
+  if (!m || typeof m !== "object") return
+  if (m.t === "mainmenu.here" && game.user?.isGM && typeof m.user === "string") { if (m.on) onMenu.add(m.user); else onMenu.delete(m.user) }
+  else if (m.t === "mainmenu.who") { if (mainMenuShowing()) announceMenu(true) }
+  else if (m.t === "mainmenu.pull" && m.user === game.user?.id && mainMenuShowing()) {
+    const pulledBy = game.users?.get(m.by)
+    if (!pulledBy?.isGM) return                        // only a DM can pull someone out
+    const root = document.getElementById(ROOT), stage = root?.querySelector(".pbm-stage")
+    Promise.resolve(root && stage && shownMenu ? leaveMenu(root, stage, shownMenu) : null).catch(() => {}).finally(() => closeMainMenu())
+  }
+}
+function pullFromMenu(userId) {
+  try { game.socket?.emit(CHANNEL, { t: "mainmenu.pull", user: userId, by: game.user?.id }) } catch (e) { console.warn("[pendant-bridge] main menu: pull", e) }
+  onMenu.delete(userId)
+}
+Hooks.once("setup", () => {
+  try { game.socket?.on(CHANNEL, onMenuSocket) } catch { /* no socket */ }
+})
+Hooks.once("ready", () => {
+  if (game.user?.isGM) try { game.socket?.emit(CHANNEL, { t: "mainmenu.who" }) } catch { /* */ }
+})
+Hooks.on("userConnected", (user, connected) => { if (!connected && user?.id) onMenu.delete(user.id) })
+Hooks.on("getUserContextOptions", (_app, options) => {
+  if (!Array.isArray(options)) return
+  options.push({
+    label: "Pull out of the main menu", icon: "fa-solid fa-door-open",
+    visible: (li) => { const u = game.users?.get(li.dataset.userId); return !!(game.user?.isGM && u?.active && !u.isSelf && onMenu.has(u.id)) },
+    onClick: (_ev, li) => pullFromMenu(li.dataset.userId),
+  })
+})
+
 // Reloading by key (F5, Ctrl+R, Cmd+R) → the page reloads itself instead of the browser doing it. Same reload, but
 // Chrome (142+) then carries the key press over to the new page, so the menu's music may start at once — a reload
 // the browser does itself starts the page with no click, and sound waits for one. Hard reloads (Shift / Ctrl+F5)
