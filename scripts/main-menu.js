@@ -180,12 +180,14 @@ function openHand() {
       const nm = document.createElement("div"); nm.className = "pbm-card-name"; nm.textContent = a.name
       const ln = document.createElement("div"); ln.className = "pbm-card-line"; ln.textContent = actorLine(a)
       plate.append(nm, ln)
-      c.append(pic, plate)
+      const face = document.createElement("div"); face.className = "pbm-card-face"; face.append(pic, plate)
+      c.appendChild(face)
       c.title = a.name
       c.addEventListener("click", (e) => { e.stopPropagation(); try { a.sheet?.render(true) } catch (err) { console.warn("[pendant-bridge] main menu: sheet", err) } })
     } else {
       const t = document.createElement("div"); t.className = "pbm-card-name"; t.textContent = "No characters yet"
-      c.appendChild(t)
+      const face = document.createElement("div"); face.className = "pbm-card-face"; face.appendChild(t)
+      c.appendChild(face)
     }
     fan.appendChild(c)
     cards.push(c)

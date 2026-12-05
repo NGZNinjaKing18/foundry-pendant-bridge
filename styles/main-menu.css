@@ -66,28 +66,32 @@ body.pb-menu-on #hotbar:hover, body.pb-menu-on #hotbar:focus-within { opacity: 1
 #pb-main-menu .pbm-hand-veil { position: absolute; inset: 0; cursor: pointer;
   background: radial-gradient(ellipse 75% 70% at 50% 100%, rgba(0, 0, 0, .8), rgba(0, 0, 0, .6) 70%, rgba(0, 0, 0, .5)); }
 #pb-main-menu .pbm-fan { position: absolute; left: 50%; bottom: 3cqh; width: 0; height: 0; }
-#pb-main-menu .pbm-card { all: unset; box-sizing: border-box; position: absolute; left: -17cqh; bottom: 0; width: 34cqh; height: 48cqh;
-  transform-origin: 50% 240%; transform: translateX(var(--x)) rotate(var(--r)); cursor: pointer; overflow: hidden;
-  border-radius: 1.4cqh; background: color-mix(in srgb, var(--pbm-bg, #0b0c0e) 80%, #000);
+/* a card = a still slot that catches the mouse (so a lifted card never slides out from under it) + the face that lifts */
+#pb-main-menu .pbm-card { all: unset; box-sizing: border-box; position: absolute; left: -13cqh; bottom: 0; width: 26cqh; height: 36.5cqh;
+  transform-origin: 50% 240%; transform: translateX(var(--x)) rotate(var(--r)); cursor: pointer; }
+#pb-main-menu .pbm-card:hover, #pb-main-menu .pbm-card:focus-visible { z-index: 99 !important; }
+#pb-main-menu .pbm-card-face { position: absolute; inset: 0; overflow: hidden; border-radius: 1.1cqh; transform-origin: 50% 100%;
+  background: color-mix(in srgb, var(--pbm-bg, #0b0c0e) 80%, #000);
   /* a real card: a pale edge, a thin double rule inside, the stack's thickness under it */
-  box-shadow: 0 0 0 .18cqh color-mix(in srgb, var(--pbm-color, #f2f2f2) 55%, transparent),
-    inset 0 0 0 .7cqh color-mix(in srgb, var(--pbm-bg, #0b0c0e) 75%, #000), inset 0 0 0 .85cqh color-mix(in srgb, var(--pbm-color, #f2f2f2) 40%, transparent),
-    .25cqh .35cqh 0 color-mix(in srgb, var(--pbm-color, #f2f2f2) 18%, #000), 0 2cqh 4cqh rgba(0, 0, 0, .6);
+  box-shadow: 0 0 0 .15cqh color-mix(in srgb, var(--pbm-color, #f2f2f2) 55%, transparent),
+    inset 0 0 0 .55cqh color-mix(in srgb, var(--pbm-bg, #0b0c0e) 75%, #000), inset 0 0 0 .67cqh color-mix(in srgb, var(--pbm-color, #f2f2f2) 40%, transparent),
+    .2cqh .28cqh 0 color-mix(in srgb, var(--pbm-color, #f2f2f2) 18%, #000), 0 1.6cqh 3.2cqh rgba(0, 0, 0, .6);
   transition: transform .32s cubic-bezier(.2, .8, .2, 1), box-shadow .3s ease, filter .3s ease; }
-#pb-main-menu .pbm-card:hover, #pb-main-menu .pbm-card:focus-visible { z-index: 99 !important;
-  transform: translateX(var(--x)) translateY(-8cqh) rotate(calc(var(--r) * .4)) scale(1.06);
-  box-shadow: 0 0 0 .22cqh var(--pbm-hover, #fff),
-    inset 0 0 0 .7cqh color-mix(in srgb, var(--pbm-bg, #0b0c0e) 75%, #000), inset 0 0 0 .85cqh color-mix(in srgb, var(--pbm-hover, #fff) 60%, transparent),
-    0 0 calc(5cqh * var(--pbm-glow, .4)) color-mix(in srgb, var(--pbm-hover, #fff) 55%, transparent), 0 3cqh 5cqh rgba(0, 0, 0, .7); }
-#pb-main-menu .pbm-fan:hover .pbm-card:not(:hover) { filter: brightness(.7); }
-#pb-main-menu .pbm-card-pic { position: absolute; inset: .85cqh; width: calc(100% - 1.7cqh); height: calc(100% - 1.7cqh); object-fit: cover; object-position: 50% 12%;
-  border-radius: .7cqh; user-select: none; pointer-events: none; }
-#pb-main-menu .pbm-card-plate { position: absolute; left: .85cqh; right: .85cqh; bottom: .85cqh; padding: 7cqh 1.6cqh 2cqh; border-radius: 0 0 .7cqh .7cqh; text-align: center;
+#pb-main-menu .pbm-card:hover .pbm-card-face, #pb-main-menu .pbm-card:focus-visible .pbm-card-face {
+  transform: translateY(-6cqh) rotate(calc(var(--r) * -.6)) scale(1.06);
+  box-shadow: 0 0 0 .18cqh var(--pbm-hover, #fff),
+    inset 0 0 0 .55cqh color-mix(in srgb, var(--pbm-bg, #0b0c0e) 75%, #000), inset 0 0 0 .67cqh color-mix(in srgb, var(--pbm-hover, #fff) 60%, transparent),
+    0 0 calc(4cqh * var(--pbm-glow, .4)) color-mix(in srgb, var(--pbm-hover, #fff) 55%, transparent), 0 2.4cqh 4cqh rgba(0, 0, 0, .7); }
+#pb-main-menu .pbm-fan:hover .pbm-card:not(:hover) .pbm-card-face { filter: brightness(.7); }
+#pb-main-menu .pbm-card-pic { position: absolute; inset: .67cqh; width: calc(100% - 1.34cqh); height: calc(100% - 1.34cqh); object-fit: cover; object-position: 50% 12%;
+  border-radius: .55cqh; user-select: none; pointer-events: none; }
+#pb-main-menu .pbm-card-plate { position: absolute; left: .67cqh; right: .67cqh; bottom: .67cqh; padding: 5.5cqh 1.2cqh 1.5cqh; border-radius: 0 0 .55cqh .55cqh; text-align: center;
   background: linear-gradient(transparent, color-mix(in srgb, var(--pbm-bg, #0b0c0e) 70%, #000) 62%); }
-#pb-main-menu .pbm-card-name { font-size: 3.4cqh; line-height: 1.05; color: var(--pbm-color, #f2f2f2); text-shadow: 0 .2cqh .6cqh rgba(0, 0, 0, .8); overflow-wrap: anywhere; }
+#pb-main-menu .pbm-card-name { font-size: 2.6cqh; line-height: 1.05; color: var(--pbm-color, #f2f2f2); text-shadow: 0 .2cqh .6cqh rgba(0, 0, 0, .8); overflow-wrap: anywhere; }
 #pb-main-menu .pbm-card:hover .pbm-card-name { color: var(--pbm-hover, #fff); }
-#pb-main-menu .pbm-card-line { margin-top: .6cqh; font-family: var(--font-primary, sans-serif); font-size: 1.35cqh; letter-spacing: .12em; text-transform: uppercase;
+#pb-main-menu .pbm-card-line { margin-top: .5cqh; font-family: var(--font-primary, sans-serif); font-size: 1.1cqh; letter-spacing: .12em; text-transform: uppercase;
   color: color-mix(in srgb, var(--pbm-color, #f2f2f2) 70%, transparent); }
 #pb-main-menu .pbm-card-line:empty { display: none; }
-#pb-main-menu .pbm-card-empty { cursor: default; display: grid; place-items: center; padding: 3cqh; text-align: center; }
+#pb-main-menu .pbm-card-empty { cursor: default; }
+#pb-main-menu .pbm-card-empty .pbm-card-face { display: grid; place-items: center; padding: 2.4cqh; text-align: center; }
 body.pb-hand-on #hotbar { opacity: 0 !important; pointer-events: none; }
