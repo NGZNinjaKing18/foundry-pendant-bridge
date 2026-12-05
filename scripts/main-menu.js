@@ -504,8 +504,13 @@ function playMusic(mu) {
   el.addEventListener("ended", () => { if (!el.loop) t.done = true })   // a play-once track stays finished
   // paused by anyone but the menu while it's up: start it again
   el.addEventListener("pause", () => { if (tune === t && !t.ours && !t.done) setTimeout(() => { if (tune === t && el.paused && !t.done) start() }, 400) })
-  const start = t.start = () => {
+  const start = t.start = (ev) => {
     if (tune !== t || t.done || !el.paused) return
+    // No click or key on this page yet: ask at full volume, not faded up from silence — Chrome lets a silent start
+    // through and then pauses it as it fades up. At full volume it's a clean yes (sound allowed for the site, or
+    // after Foundry's Join / a reload by key) or no (then the first click or key starts it).
+    const fresh = !ev && navigator.userActivation && !navigator.userActivation.hasBeenActive
+    if (fresh) el.volume = t.target
     el.play().then(() => { lastPlay = "playing"; fadeTo(t, t.target, mu.fade) }).catch((e) => { lastPlay = String(e?.name || e) /* NotAllowedError = waits for a click or key */ })
   }
   // Browsers only start sound once the player has clicked or pressed a key; while the menu is up every click or
@@ -604,6 +609,17 @@ Hooks.once("init", () => {
 
 // The music starts at "setup" (world settings in), well before "ready" (which waits for the scene to load);
 // showing the menu at "ready" then carries on with the same track.
+// Reloading by key (F5, Ctrl+R, Cmd+R) → the page reloads itself instead of the browser doing it. Same reload, but
+// Chrome (142+) then carries the key press over to the new page, so the menu's music may start at once — a reload
+// the browser does itself starts the page with no click, and sound waits for one. Hard reloads (Shift / Ctrl+F5)
+// and the browser's reload button are left alone.
+document.addEventListener("keydown", (e) => {
+  const reloadKey = (e.key === "F5" && !e.ctrlKey && !e.metaKey) || ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "r")
+  if (!reloadKey || e.shiftKey || e.repeat || e.defaultPrevented) return
+  e.preventDefault(); e.stopPropagation()
+  location.reload()
+}, true)
+
 // The menu (and its music) comes up at "setup": the world's settings, users and messages are in, but the map,
 // the sidebar and the rest of Foundry's interface haven't started loading — they load behind the menu.
 // "ready" only shows it if setup couldn't (and never again once the player has left it).
