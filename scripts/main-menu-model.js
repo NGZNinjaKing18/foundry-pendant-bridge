@@ -20,7 +20,7 @@
 
 export const ACTIONS = ['play', 'settings', 'bypass', 'character', 'calendar', 'link', 'logout']
 export const ACTION_LABEL = {
-  play: 'Play', settings: 'Settings', bypass: 'Bypass (DM only)', character: 'My character',
+  play: 'Play', settings: 'Settings', bypass: 'Bypass (DM only)', character: 'My characters',
   calendar: 'Calendar', link: 'Web link', logout: 'Log out',
 }
 export const GM_ONLY_ACTIONS = new Set(['bypass'])

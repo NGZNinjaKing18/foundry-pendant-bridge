@@ -54,7 +54,6 @@ function lockFor(menu, c) {
   return { ...lk, early, locked: lk.locked && !early }
 }
 const lockSig = (lk) => (lk ? `${lk.key}|${lk.locked}|${lk.early}` : "")
-const skipping = () => { try { return !!game.settings.get(MOD, "mainMenuSkip") } catch { return false } }
 
 /** Fonts: one @font-face per font, from the module's own assets. */
 function ensureFonts() {
@@ -95,15 +94,8 @@ async function run(btn) {
     case "settings": return openSettings()
     case "bypass":
       if (!game.user?.isGM) return
-      try { await game.settings.set(MOD, "mainMenuSkip", true) } catch (e) { console.warn("[pendant-bridge] main menu: bypass", e) }
-      ui.notifications?.info("You'll skip the main menu from now on. Configure Settings › Pendant Bridge › Skip the main menu turns it back on.")
-      return closeMainMenu()
-    case "character": {
-      const a = game.user?.character
-      if (a?.sheet) a.sheet.render(true)
-      else ui.notifications?.info("No character is assigned to your account yet.")
-      return
-    }
+      return closeMainMenu()   // this login only: nobody can turn the menu off for themselves
+    case "character": return toggleHand()
     case "calendar": try { openCalendar() } catch (e) { console.warn("[pendant-bridge] main menu: calendar", e) } return
     case "link": if (btn.href) window.open(btn.href, "_blank", "noopener"); return
     case "logout": try { game.logOut() } catch (e) { console.warn("[pendant-bridge] main menu: log out", e) } return
@@ -111,6 +103,124 @@ async function run(btn) {
 }
 
 // ── drawing ───────────────────────────────────────────────────
+// ── My characters: a fanned hand of cards, one per actor this account owns ──
+let hand = null   // { el, close } while the hand is out
+
+/** The actors to deal: the player's own (their assigned character first); the DM gets the players' characters. */
+function handActors() {
+  const all = [...(game.actors ?? [])]
+  const gm = !!game.user?.isGM
+  let list = gm ? all.filter(a => a.hasPlayerOwner && a.type === "character") : all.filter(a => a.isOwner)
+  if (!gm && list.some(a => a.type === "character")) list = list.filter(a => a.type === "character")
+  const mine = game.user?.character?.id
+  return list.sort((a, b) => (b.id === mine) - (a.id === mine) || String(a.name).localeCompare(String(b.name))).slice(0, 12)
+}
+const MYSTERY = /mystery-man|icons\/svg\/(mystery|cowled)/i
+const actorPic = (a) => { const p = a.img, t = a.prototypeToken?.texture?.src; return p && !MYSTERY.test(p) ? p : t || p || "" }
+/** "Level 5 · Rogue" where the system says it (dnd5e), else nothing. */
+function actorLine(a) {
+  try {
+    const lvl = a.system?.details?.level
+    const cls = a.items?.filter?.(i => i.type === "class").map(i => i.name).join(" / ")
+    return [Number.isFinite(lvl) && lvl > 0 ? `Level ${lvl}` : "", cls || ""].filter(Boolean).join(" · ")
+  } catch { return "" }
+}
+
+/** Right-click a card = the Actors tab's own right-click menu (Foundry's entries + every module's), on that actor. */
+function actorMenu(fan) {
+  const CM = foundry?.applications?.ux?.ContextMenu?.implementation || foundry?.applications?.ux?.ContextMenu || globalThis.ContextMenu
+  const dir = ui?.actors
+  if (!CM || !dir) return
+  const entries = () => {
+    let opts = []
+    try { opts = dir._getEntryContextOptions?.() ?? [] } catch (e) { console.warn("[pendant-bridge] main menu: actor menu", e) }
+    for (const hook of ["getActorContextOptions", "getActorDirectoryEntryContext"]) {
+      try { Hooks.call(hook, dir, opts) } catch (e) { console.warn("[pendant-bridge] main menu: " + hook, e) }
+    }
+    return opts
+  }
+  try {
+    const m = new CM(fan, ".pbm-card[data-entry-id]", entries(), { jQuery: false, fixed: true, onOpen: () => { m.menuItems = entries() } })
+  } catch (e) { console.warn("[pendant-bridge] main menu: actor menu", e) }
+}
+
+function toggleHand() { if (hand) hand.close(); else openHand() }
+
+function openHand() {
+  const stage = document.querySelector(`#${ROOT} .pbm-stage`), nav = stage?.querySelector(".pbm-buttons")
+  if (!stage) return
+  const still = matchMedia?.("(prefers-reduced-motion: reduce)").matches || typeof Element.prototype.animate !== "function"
+  const actors = handActors()
+  const wrap = document.createElement("div")
+  wrap.className = "pbm-hand"
+  wrap.style.zIndex = String((parseInt(nav?.style.zIndex) || 60) + 5)
+  // the cards wear the menu's own button look
+  for (const k of ["--pbm-color", "--pbm-hover", "--pbm-glow"]) wrap.style.setProperty(k, nav?.style.getPropertyValue(k) || "")
+  wrap.style.fontFamily = nav?.style.fontFamily || ""
+  const veil = document.createElement("div")
+  veil.className = "pbm-hand-veil"
+  wrap.appendChild(veil)
+  const fan = document.createElement("div")
+  fan.className = "pbm-fan"
+  wrap.appendChild(fan)
+  const n = Math.max(1, actors.length), step = n > 1 ? Math.min(7, 40 / (n - 1)) : 0, spread = n > 1 ? Math.min(5, 30 / (n - 1)) : 0
+  const cards = []
+  const place = (i) => ({ r: (i - (n - 1) / 2) * step, x: (i - (n - 1) / 2) * spread })
+  ;(actors.length ? actors : [null]).forEach((a, i) => {
+    const c = document.createElement(a ? "button" : "div")
+    if (a) c.type = "button"
+    c.className = "pbm-card" + (a ? "" : " pbm-card-empty")
+    if (a) { c.dataset.entryId = a.id; c.dataset.documentId = a.id }   // what the Actors tab's own menu reads
+    const { r, x } = place(i)
+    c.style.setProperty("--r", `${r}deg`); c.style.setProperty("--x", `${x}cqh`); c.style.zIndex = String(i + 1)
+    if (a) {
+      const pic = document.createElement("img"); pic.className = "pbm-card-pic"; pic.alt = ""; pic.draggable = false
+      pic.src = actorPic(a)
+      const plate = document.createElement("div"); plate.className = "pbm-card-plate"
+      const nm = document.createElement("div"); nm.className = "pbm-card-name"; nm.textContent = a.name
+      const ln = document.createElement("div"); ln.className = "pbm-card-line"; ln.textContent = actorLine(a)
+      plate.append(nm, ln)
+      c.append(pic, plate)
+      c.title = a.name
+      c.addEventListener("click", (e) => { e.stopPropagation(); try { a.sheet?.render(true) } catch (err) { console.warn("[pendant-bridge] main menu: sheet", err) } })
+    } else {
+      const t = document.createElement("div"); t.className = "pbm-card-name"; t.textContent = "No characters yet"
+      c.appendChild(t)
+    }
+    fan.appendChild(c)
+    cards.push(c)
+  })
+  stage.appendChild(wrap)
+  actorMenu(fan)
+  document.body.classList.add("pb-hand-on")   // the hotbar steps out of the cards' way
+  // deal: each card slides up out of the bottom and swings into its place
+  if (!still) {
+    veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, easing: "ease-out", fill: "backwards" })
+    cards.forEach((c, i) => c.animate(
+      [{ transform: "translateX(0) translateY(70cqh) rotate(0deg)", opacity: 0 }, { opacity: 1, offset: .35 },
+       { transform: "translateX(var(--x)) translateY(0) rotate(var(--r))", opacity: 1 }],
+      { duration: 620, delay: 90 + i * 75, easing: "cubic-bezier(.2,.8,.2,1.05)", fill: "backwards" }))
+  }
+  const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close() } }
+  let closing = false
+  const close = () => {
+    if (closing) return
+    closing = true
+    document.removeEventListener("keydown", onKey, true)
+    document.body.classList.remove("pb-hand-on")
+    if (hand?.el === wrap) hand = null
+    if (still) return wrap.remove()
+    veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: "ease-in", fill: "forwards" })
+    const last = cards.map((c, i) => c.animate(
+      [{ transform: "translateX(var(--x)) translateY(0) rotate(var(--r))" }, { transform: "translateX(0) translateY(75cqh) rotate(0deg)" }],
+      { duration: 380, delay: (cards.length - 1 - i) * 45, easing: "cubic-bezier(.5,0,.8,.4)", fill: "forwards" })).pop()
+    last.finished.then(() => wrap.remove(), () => wrap.remove())
+  }
+  veil.addEventListener("click", close)
+  document.addEventListener("keydown", onKey, true)
+  hand = { el: wrap, close }
+}
+
 function layerEl(l, z) {
   if (l.kind === "slides") return slidesEl(l, z)
   const outer = document.createElement("div")
@@ -278,6 +388,7 @@ function draw(menu, c) {
   }
   stopFx?.(); stopFx = null
   stopDress?.(); stopDress = null
+  hand?.close(); hand = null   // a redraw drops the hand
   root.replaceChildren()
   root.style.opacity = ""; root.style.pointerEvents = ""
   root.style.setProperty("--pbm-bg", menu.bg)
@@ -385,6 +496,7 @@ export function showMainMenu(id = null) {
 }
 
 export function closeMainMenu() {
+  hand?.close(); hand = null
   clearInterval(ticker); ticker = null
   clearInterval(textTimer); textTimer = null
   stopFx?.(); stopFx = null
@@ -419,23 +531,16 @@ Hooks.once("init", () => {
       if (now) draw(now, c); else closeMainMenu()
     },
   })
-  // Per account where Foundry can (V13+), per browser before that.
-  const userScope = (game.release?.generation || 0) >= 13
   // The DM opening a locked campaign night early: this night's key (scripts/main-menu-model.js lockAt).
   game.settings.register(MOD, "mainMenuOpen", {
     scope: "world", config: false, type: String, default: "",
     onChange: () => { if (mainMenuShowing()) { const c = cfg(); const now = shownMenu && c.menus.find(m => m.id === shownMenu.id); if (now) draw(now, c) } },
   })
-  game.settings.register(MOD, "mainMenuSkip", {
-    name: "Skip the main menu",
-    hint: "Go straight into the world after logging in, without RealmScreen's main menu.",
-    scope: userScope ? "user" : "client", config: true, type: Boolean, default: false,
-  })
 })
 
 Hooks.once("ready", () => {
   const c = cfg()
-  if (c.on && !skipping()) showMainMenu()
+  if (c.on) showMainMenu()
   try {
     const mod = game.modules.get(MOD)
     if (mod) mod.api = Object.assign(mod.api || {}, { mainMenu: { show: showMainMenu, close: closeMainMenu } })
