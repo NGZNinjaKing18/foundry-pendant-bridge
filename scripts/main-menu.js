@@ -84,7 +84,11 @@ async function run(btn) {
         return
       }
       if (leaving) return
-      if (lockNow?.campaign) { try { askMenuStart(lockNow.campaign) } catch (e) { console.warn("[pendant-bridge] main menu: start session", e) } }
+      if (lockNow?.campaign) {
+        const campaign = lockNow.campaign
+        const ask = () => { try { askMenuStart(campaign) } catch (e) { console.warn("[pendant-bridge] main menu: start session", e) } }
+        if (game.ready) ask(); else Hooks.once("ready", ask)   // Play pressed while Foundry is still loading
+      }
       leaving = true
       const root = document.getElementById(ROOT), stage = root?.querySelector(".pbm-stage")
       try { if (root && stage && shownMenu) await leaveMenu(root, stage, shownMenu) } catch (e) { console.warn("[pendant-bridge] main menu: leave", e) }
@@ -184,7 +188,11 @@ function openHand() {
       const face = document.createElement("div"); face.className = "pbm-card-face"; face.append(pic, plate)
       c.appendChild(face)
       c.title = a.name
-      c.addEventListener("click", (e) => { e.stopPropagation(); try { a.sheet?.render(true) } catch (err) { console.warn("[pendant-bridge] main menu: sheet", err) } })
+      c.addEventListener("click", (e) => {
+        e.stopPropagation()
+        const open = () => { try { a.sheet?.render(true) } catch (err) { console.warn("[pendant-bridge] main menu: sheet", err) } }
+        if (game.ready === false) Hooks.once("ready", open); else open()   // picked while Foundry is still loading
+      })
     } else {
       const t = document.createElement("div"); t.className = "pbm-card-name"; t.textContent = "No characters yet"
       const face = document.createElement("div"); face.className = "pbm-card-face"; face.appendChild(t)
@@ -342,7 +350,7 @@ function textsEl(menu, c, stage, z) {
         for (const r of rows) {
           const row = document.createElement("div"); row.className = "pbm-row"; row.style.justifyContent = justify[t.align]
           const dot = document.createElement("i"); dot.className = "pbm-dot"; dot.style.background = r.color; dot.style.boxShadow = `0 0 .5em ${r.color}`
-          const name = document.createElement("span"); name.textContent = r.name + (r.gm ? " · DM" : "")
+          const name = document.createElement("span"); name.textContent = r.name
           row.append(dot, name); words.appendChild(row)
         }
         words.style.display = "block"
@@ -464,6 +472,17 @@ function fadeTo(t, to, secs, done) {
     if (k >= 1) { clearInterval(t.fade); done?.() }
   }, 50)
 }
+let lastPlay = ""   // what the last play() said: "playing", or why not (NotAllowedError = the browser wants a click first)
+/** Relay "mainmenu.status": what the menu's music is doing on this screen (for RealmScreen to check). */
+export function menuMusicStatus() {
+  const el = tune?.el
+  return {
+    ok: true, showing: shownId, previewing, playlistVolume: musicVolume(), lastPlay,
+    clicked: navigator.userActivation ? navigator.userActivation.hasBeenActive : null,
+    tune: el ? { src: tune.src, paused: el.paused, time: Math.round(el.currentTime * 10) / 10, volume: Math.round(el.volume * 100) / 100,
+      readyState: el.readyState, networkState: el.networkState, error: el.error ? el.error.code + " " + (el.error.message || "") : null } : null,
+  }
+}
 function playMusic(mu) {
   if (!mu?.src) return stopMusic()
   const target = Math.max(0, Math.min(1, (mu.volume / 100) * musicVolume()))
@@ -474,7 +493,7 @@ function playMusic(mu) {
   const t = tune = { src: mu.src, el, fade: null }
   const start = () => {
     if (tune !== t) return
-    el.play().then(() => { off(); fadeTo(t, target, mu.fade) }).catch(() => { /* waits for the first click or key */ })
+    el.play().then(() => { off(); lastPlay = "playing"; fadeTo(t, target, mu.fade) }).catch((e) => { lastPlay = String(e?.name || e) /* NotAllowedError = waits for the first click or key */ })
   }
   // Browsers (and Foundry itself) only start sound once the player has clicked or pressed a key — the click on
   // Foundry's Join Game usually counts (same site); if not, the first click or key here starts it.
@@ -571,13 +590,17 @@ Hooks.once("init", () => {
 
 // The music starts at "setup" (world settings in), well before "ready" (which waits for the scene to load);
 // showing the menu at "ready" then carries on with the same track.
+// The menu (and its music) comes up at "setup": the world's settings, users and messages are in, but the map,
+// the sidebar and the rest of Foundry's interface haven't started loading — they load behind the menu.
+// "ready" only shows it if setup couldn't (and never again once the player has left it).
+let shownAtLogin = false
 Hooks.once("setup", () => {
-  try { const c = cfg(); const m = c.on ? menuAt(c) : null; if (m?.music?.src) playMusic(m.music) } catch (e) { console.warn("[pendant-bridge] main menu: early music", e) }
+  try { if (cfg().on) shownAtLogin = showMainMenu() } catch (e) { console.warn("[pendant-bridge] main menu: early show", e) }
 })
 
 Hooks.once("ready", () => {
   const c = cfg()
-  if (c.on) showMainMenu()
+  if (c.on && !shownAtLogin) showMainMenu()
   try {
     const mod = game.modules.get(MOD)
     if (mod) mod.api = Object.assign(mod.api || {}, { mainMenu: { show: showMainMenu, close: closeMainMenu } })
