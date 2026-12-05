@@ -95,3 +95,11 @@ body.pb-menu-on #hotbar:hover, body.pb-menu-on #hotbar:focus-within { opacity: 1
 #pb-main-menu .pbm-card-empty { cursor: default; }
 #pb-main-menu .pbm-card-empty .pbm-card-face { display: grid; place-items: center; padding: 2.4cqh; text-align: center; }
 body.pb-hand-on #hotbar { opacity: 0 !important; pointer-events: none; }
+
+/* "Click anywhere to begin": while the browser holds the music back until the first click */
+#pb-main-menu .pbm-soundhint { position: absolute; left: 50%; bottom: 4.5cqh; translate: -50% 0; z-index: 900; pointer-events: none; white-space: nowrap;
+  font-size: 2.1cqh; letter-spacing: .14em; color: var(--pbm-color, #f2f2f2); text-shadow: 0 0 .6em rgba(0, 0, 0, .8);
+  animation: pbm-soundhint 2.8s ease-in-out infinite; transition: opacity .6s ease; }
+#pb-main-menu .pbm-soundhint.is-gone { animation: none; opacity: 0; }
+@keyframes pbm-soundhint { 0%, 100% { opacity: .35; } 50% { opacity: .85; } }
+@media (prefers-reduced-motion: reduce) { #pb-main-menu .pbm-soundhint { animation: none; opacity: .7; } }

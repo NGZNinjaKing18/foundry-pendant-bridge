@@ -464,23 +464,38 @@ function fadeTo(t, to, secs, done) {
 function playMusic(mu) {
   if (!mu?.src) return stopMusic()
   const target = Math.max(0, Math.min(1, (mu.volume / 100) * musicVolume()))
-  if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; fadeTo(tune, target, 1); return }   // same track: keep playing
+  if (tune && tune.src === mu.src) { tune.el.loop = mu.loop; fadeTo(tune, target, 1); if (tune.el.paused) soundHint(true); return }   // same track: keep playing
   stopMusic()
   const el = new Audio(mu.src)
   el.loop = mu.loop; el.volume = 0; el.preload = "auto"
   const t = tune = { src: mu.src, el, fade: null }
   const start = () => {
     if (tune !== t) return
-    el.play().then(() => { off(); fadeTo(t, target, mu.fade) }).catch(() => { /* waits for a click or key */ })
+    el.play().then(() => { off(); soundHint(false); fadeTo(t, target, mu.fade) }).catch(() => { soundHint(true) })
   }
-  // Browsers only start sound after the player has clicked or pressed a key on the page.
-  const off = () => { document.removeEventListener("pointerdown", start, true); document.removeEventListener("keydown", start, true) }
+  // Browsers (and Foundry itself) only start sound after the player clicks or presses a key on the page — the same
+  // gestures Foundry waits for. Until then a soft line asks for that click.
+  const EVENTS = ["pointerdown", "pointerup", "keydown", "contextmenu", "auxclick"]
+  const off = () => { for (const ev of EVENTS) document.removeEventListener(ev, start, true) }
   t.off = off
-  document.addEventListener("pointerdown", start, true)
-  document.addEventListener("keydown", start, true)
+  for (const ev of EVENTS) document.addEventListener(ev, start, true)
   start()
 }
+/** "Click anywhere to begin": shown while the browser holds the menu's music back, in the menu's own button look. */
+function soundHint(on) {
+  const ui = document.querySelector(`#${ROOT} .pbm-ui`), nav = ui?.querySelector(".pbm-buttons")
+  let el = ui?.querySelector(".pbm-soundhint")
+  if (!on || !ui) { if (el) { el.classList.add("is-gone"); setTimeout(() => el.remove(), 700) } return }
+  if (el) return
+  el = document.createElement("div")
+  el.className = "pbm-soundhint"
+  el.textContent = "Click anywhere to begin"
+  for (const k of ["--pbm-color"]) el.style.setProperty(k, nav?.style.getPropertyValue(k) || "")
+  el.style.fontFamily = nav?.style.fontFamily || ""
+  ui.appendChild(el)
+}
 function stopMusic(secs = 1.5) {
+  soundHint(false)
   const t = tune
   tune = null
   if (!t) return
