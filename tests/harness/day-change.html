@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New Day Harness</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Signika:wght@400;600&family=Roboto+Slab:wght@500;700&display=swap">
+<link rel="stylesheet" href="../../styles/pendant-bridge.css">
+<link rel="stylesheet" href="../../styles/day-change.css">
+<style id="pb-main-menu-fonts">
+@font-face{font-family:"PB Garineldo";src:url("../../assets/fonts/Garineldo.otf") format("opentype");font-display:block}
+@font-face{font-family:"PB Garineldo No1";src:url("../../assets/fonts/GarineldoNo01.otf") format("opentype");font-display:block}
+@font-face{font-family:"PB Garineldo No2";src:url("../../assets/fonts/GarineldoNo02.otf") format("opentype");font-display:block}
+@font-face{font-family:"PB Prida65";src:url("../../assets/fonts/Prida65.otf") format("opentype");font-display:block}
+</style>
+<style>
+/* Dev harness (not loaded by Foundry): the REAL scripts/day-change.js + the REAL clock.js (sky dial in the
+   Players corner, date bar over chat) in a stand-in Foundry screen. Serve the Downloads folder (launch config
+   "campaign-page-harness") and open /foundry-pendant-bridge/tests/harness/day-change.html. Made-up calendar. */
+:root {
+  --color-warm-1: #ee9b3a; --color-warm-2: #ee9b3a; --color-cool-4: #302831; --color-cool-5: #0b0a13;
+  --font-primary: "Signika", sans-serif; --font-body: "Signika", sans-serif; --font-sans: "Signika", sans-serif;
+  --font-size-10: 10px; --font-size-11: 11px; --font-size-12: 12px; --font-size-13: 13px; --font-size-14: 14px; --font-size-16: 16px;
+  --color-text-emphatic: #f0f0e0; --color-text-primary: #e7e1d4; --color-text-secondary: #b5aea0; --color-text-subtle: #8a847a; --color-border: #4a4842;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0c0e; font: 14px/1.4 var(--font-primary); color: var(--color-text-primary); }
+#bar { position: fixed; top: 0; left: 0; right: 0; z-index: 10000; display: flex; gap: 6px; align-items: center; padding: 6px 10px; background: #151515ee; border-bottom: 1px solid #333; flex-wrap: wrap; font-size: 13px; }
+#bar button, #bar select { background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 3px 9px; font: inherit; cursor: pointer; }
+#bar button:hover { border-color: #888; }
+#bar .sep { width: 1px; height: 20px; background: #444; margin: 0 4px; }
+body:has(#pb-day-card) #bar { opacity: 0; pointer-events: none; transition: opacity .3s; }
+#log { margin-left: auto; font: 12px monospace; color: #9c9; }
+
+/* the stand-in Foundry screen */
+#board { position: fixed; inset: 0; background: #1b2017 url("_local/knoxean-4k.jpg") 40% 45% / 220% auto no-repeat; }
+#board::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 45% 50%, transparent 40%, rgba(0,0,0,.45)); }
+#interface { position: fixed; inset: 0; pointer-events: none; }
+#interface > * { pointer-events: auto; }
+#controls { position: absolute; left: 10px; top: 48px; display: flex; flex-direction: column; gap: 4px; }
+#controls i { width: 36px; height: 36px; display: grid; place-items: center; background: rgba(11,10,19,.85); border: 1px solid #000; border-radius: 6px; color: #bbb; }
+#players { position: absolute; left: 10px; bottom: 10px; width: 180px; padding: 8px; background: rgba(11,10,19,.88); border: 1px solid #000; border-radius: 6px; box-shadow: 0 0 10px #000; }
+#players ol { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
+#players li { display: flex; gap: 6px; align-items: center; } #players li i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+#players .pb-clock-steps button { background: rgba(127,127,127,.12); color: var(--color-text-primary); border: 1px solid var(--color-border); border-radius: 3px; cursor: pointer; }
+#hotbar { position: absolute; left: 50%; bottom: 10px; translate: -50% 0; display: flex; gap: 3px; padding: 4px; background: rgba(11,10,19,.85); border: 1px solid #000; border-radius: 6px; }
+#hotbar span { width: 44px; height: 44px; border: 1px solid #333; border-radius: 4px; background: rgba(0,0,0,.4); }
+#sidebar { position: absolute; right: 0; top: 40px; bottom: 0; width: 300px; display: flex; flex-direction: column; background: rgba(11,10,19,.92); border-left: 1px solid #000; }
+#sidebar nav { display: flex; justify-content: space-around; padding: 6px; border-bottom: 1px solid #333; color: #bbb; }
+#chat { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+#chat .msgs { flex: 1; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+#chat .msg { background: rgba(255,255,255,.05); border: 1px solid #333; border-radius: 4px; padding: 6px 8px; font-size: 13px; }
+#chat .msg b { font-family: "Roboto Slab", serif; color: var(--color-text-emphatic); display: block; font-size: 12px; }
+#chat textarea { margin: 6px; height: 60px; background: rgba(0,0,0,.3); color: #ddd; border: 1px solid #333; border-radius: 4px; resize: none; }
+.toast { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); background: #222; color: #ddd; border: 1px solid var(--color-warm-2); padding: 6px 12px; border-radius: 4px; z-index: 10001; font-size: 13px; }
+</style>
+</head>
+<body class="theme-dark">
+<div id="board"></div>
+<div id="interface">
+  <div id="controls"><i class="fa-solid fa-user"></i><i class="fa-solid fa-ruler"></i><i class="fa-solid fa-lightbulb"></i><i class="fa-solid fa-pencil"></i></div>
+  <aside id="players"><ol><li><i style="background:#c33"></i>Gamemaster</li><li><i style="background:#3a8"></i>Ana (Delornae)</li><li><i style="background:#58c"></i>Bram (Tovik)</li></ol></aside>
+  <div id="hotbar"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+  <aside id="sidebar">
+    <nav><i class="fa-solid fa-comments"></i><i class="fa-solid fa-fist-raised"></i><i class="fa-solid fa-map"></i><i class="fa-solid fa-users"></i><i class="fa-solid fa-book-open"></i></nav>
+    <section id="chat">
+      <div class="msgs">
+        <div class="msg"><b>Delornae</b>We make camp under the ridge. First watch is mine.</div>
+        <div class="msg"><b>Tovik</b>Rolls Survival: 17</div>
+        <div class="msg"><b>Gamemaster</b>The fire burns low. Somewhere below, wolves.</div>
+      </div>
+      <textarea placeholder="Enter a message…"></textarea>
+    </section>
+  </aside>
+</div>
+
+<div id="bar">
+  <strong>A new day</strong>
+  <span>View as</span><select id="who"><option value="p">Player</option><option value="gm">GM</option></select>
+  <span class="sep"></span>
+  <button data-h="1">+1 hour</button>
+  <button data-next="1">Next day (6 am)</button>
+  <button data-d="1">+1 day</button>
+  <button data-d="3">+3 days</button>
+  <button data-d="7">+7 days</button>
+  <button data-d="40">+40 days</button>
+  <button data-d="-1">Back a day</button>
+  <span class="sep"></span>
+  <span>Version</span><select id="look"><option value="card">A · Title card</option><option value="film" selected>B · Film bars</option></select>
+  <span>New day</span><select id="mode"><option value="both">Card + sound</option><option value="card">Card only</option><option value="off">Off</option></select>
+  <span>Font</span><select id="font"><option value="garineldo">Garineldo</option><option value="garineldo1">Garineldo No. 1</option><option value="prida">Prida 65</option><option value="foundry">Foundry’s own</option></select>
+  <span id="log"></span>
+</div>
+
+<script type="module">
+const MOD = "pendant-bridge"
+const $ = (s) => document.querySelector(s)
+const log = (t) => { $("#log").textContent = t; console.log("[harness]", t) }
+
+// ── a tiny Foundry ──
+const hooks = {}
+window.Hooks = { on(n, f) { (hooks[n] ||= []).push(f) }, once(n, f) { (hooks[n] ||= []).push(f) }, callAll(n, ...a) { for (const f of hooks[n] || []) f(...a) }, call(n, ...a) { for (const f of hooks[n] || []) f(...a); return true } }
+const settings = { newDayLook: "film", newDay: "both", mainMenu: { menus: [{ id: "m1", name: "Albuna", buttons: { font: "garineldo" } }] }, audioProfile: null, clockLive: true }
+window.game = {
+  user: { id: "u1", isGM: false }, users: { get: () => ({ active: true }), some: () => true },
+  settings: { get: (m, k) => settings[k], set: async (m, k, v) => { settings[k] = v }, register: () => {} },
+  socket: { emit: () => {}, on: () => {} }, time: { worldTime: 0, advance: async () => {} },
+}
+window.ui = { notifications: { info: (t) => toast(t), warn: (t) => toast(t), error: (t) => toast(t) } }
+function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2500) }
+
+const { applyClock, setClockLive, setClockSender } = await import("../../scripts/clock.js")
+const { setDayCalendar } = await import("../../scripts/day-change.js")
+Hooks.callAll("init")
+
+// ── a made-up calendar (12 months × 30 days, a 7-day week, two moons) ──
+const MONTHS = ["Frostwake", "Thawing", "MistMorn", "Bloomtide", "Highsun", "Emberfall", "Reaping", "Duskwane", "Rimefall", "Longnight", "StarFall", "Yearsend"]
+const DAYS = ["Sunsday", "Moonsday", "Ironday", "Wellday", "Thornday", "Fireday", "Starday"]
+const MOONS = [{ name: "Ilun", color: "#e8e2d0", period: 29.5, off: 0.1, rel: 1 }, { name: "Vesh", color: "#d89a9a", period: 11, off: 0.6, rel: 0.55 }]
+const yearOf = (y) => `Year ${y} · Age of Ash`
+const cal = { dayNames: DAYS, months: [] }
+for (let y = 97; y <= 100; y++) MONTHS.forEach((name, i) => {
+  const k0 = (y * 12 + i) * 30
+  cal.months.push({ k0, len: 30, name, year: y, yl: yearOf(y), wd: Array.from({ length: 30 }, (_, j) => ((k0 + j) % 7).toString(36)).join("") })
+})
+setDayCalendar(() => cal)
+
+const ord = (d) => { const t = d % 100, o = d % 10; return `${d}${t >= 11 && t <= 13 ? "th" : o === 1 ? "st" : o === 2 ? "nd" : o === 3 ? "rd" : "th"}` }
+const pad = (v) => String(v).padStart(2, "0")
+const r3 = (v) => Math.round(v * 1000) / 1000
+let day = (98 * 12 + 2) * 30 + 12, hour = 21   // 13th of MistMorn, Year 98, 9 pm
+function clockNow() {
+  const y = Math.floor(day / 360), mi = Math.floor((day % 360) / 30), d = (day % 30) + 1
+  const f = hour / 24, sunA = 2 * Math.PI * (f - 0.5), c = Math.cos(sunA)
+  const part = hour < 5 ? "Night" : hour < 8 ? "Dawn" : hour < 12 ? "Morning" : hour < 17 ? "Afternoon" : hour < 20 ? "Evening" : "Night"
+  return {
+    campaignId: "c1", campaignName: "Death To Divinity", session: true,
+    date: `${ord(d)} of ${MONTHS[mi]}, ${yearOf(y)}`, dateDay: `${ord(d)} of ${MONTHS[mi]}`, dateYear: yearOf(y), weekday: DAYS[day % 7],
+    time: `${pad(hour)}:00`, part, hoursPerDay: 24,
+    sun: { angle: r3(sunA), up: c > 0 }, sky: c > 0.2 ? "day" : c > -0.2 ? "twilight" : "night",
+    moons: MOONS.map(m => { const ph = (((day + f) / m.period + m.off) % 1 + 1) % 1; return { name: m.name, color: m.color, phase: r3(ph), rel: m.rel, angle: r3(2 * Math.PI * (f - ph - 0.5)) } }),
+    worldTime: (day * 24 + hour) * 3600,
+  }
+}
+function push(why) { applyClock(clockNow()); log(why) }
+function step({ days = 0, hours = 0, atHour = null }) {
+  day += days
+  if (atHour != null) hour = atHour
+  else { hour += hours; while (hour >= 24) { hour -= 24; day++ } while (hour < 0) { hour += 24; day-- } }
+  push(`${days ? `${days > 0 ? "+" : ""}${days} d` : ""}${hours ? ` ${hours > 0 ? "+" : ""}${hours} h` : ""}${atHour != null ? ` → ${atHour}:00` : ""}`)
+}
+
+// the GM's −1d −1h +1h +1d on the real dial come here, as they would reach RealmScreen
+setClockSender((msg) => { if (msg?.type === "clock.step") { setTimeout(() => step({ days: msg.days || 0, hours: msg.hours || 0, atHour: msg.atHour ?? null }), 60); return true } return false })
+setClockLive(true)
+Hooks.callAll("ready")
+const rerender = () => { Hooks.callAll("renderPlayers", null, $("#players")); Hooks.callAll("renderChatLog", null, $("#chat")) }
+rerender()
+push("ready — 9 pm on the 13th of MistMorn")
+
+$("#bar").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button"); if (!b) return
+  if (b.dataset.next) step({ days: 1, atHour: 6 })
+  else if (b.dataset.h) step({ hours: +b.dataset.h })
+  else if (b.dataset.d) step({ days: +b.dataset.d })
+})
+$("#who").addEventListener("change", (e) => { game.user.isGM = e.target.value === "gm"; rerender() })
+$("#look").addEventListener("change", (e) => { settings.newDayLook = e.target.value })
+$("#mode").addEventListener("change", (e) => { settings.newDay = e.target.value })
+$("#font").addEventListener("change", (e) => { settings.mainMenu = { menus: [{ id: "m1", name: "Albuna", buttons: { font: e.target.value } }] } })
+window.__harness = { step, clockNow, cal }
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+/* A new day (scripts/day-change.js): a title card over the whole screen, in the main menu's caption look. */
+
+#pb-day-card { position: fixed; inset: 0; z-index: 9990; display: grid; place-items: center; container-type: size; cursor: pointer;
+  font-family: var(--pbd-font, var(--font-primary, serif)); color: var(--pbd-color, #f4ead2); user-select: none; }
+#pb-day-card .pbd-veil { position: absolute; inset: 0;
+  background: radial-gradient(ellipse 70% 60% at 50% 50%, rgba(8, 4, 5, .74), rgba(8, 4, 5, .9) 65%, rgba(4, 2, 3, .96));
+  backdrop-filter: blur(3px) saturate(.7); }
+#pb-day-card .pbd-stack { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center;
+  text-shadow: 0 0 .5em rgba(0, 0, 0, .95), 0 .06em .14em rgba(0, 0, 0, .95); }
+
+/* the days: each one sits in the same spot, the next pushing the last up and away */
+#pb-day-card .pbd-days { position: relative; display: grid; min-width: 60cqh; padding: 2.5cqh 0;
+  -webkit-mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); }
+#pb-day-card .pbd-day { grid-area: 1 / 1; white-space: nowrap; }
+#pb-day-card .pbd-wd { font-size: 2.8cqh; line-height: 1.2; letter-spacing: .3em; color: var(--pbd-line, #eadfc4); opacity: .85; min-height: 1.2em; }
+#pb-day-card .pbd-date { font-size: 9cqh; line-height: 1.08; letter-spacing: .04em; }
+/* the glint: the same words over them, lit by a band of light that runs along once */
+#pb-day-card .pbd-date { position: relative; }
+#pb-day-card .pbd-date::after { content: attr(data-text); position: absolute; inset: 0; pointer-events: none; text-shadow: none; color: transparent;
+  background: linear-gradient(100deg, transparent 40%, color-mix(in srgb, #fff 85%, var(--pbd-accent, #d0b040)) 50%, transparent 60%) 130% 0 / 250% 100% no-repeat;
+  -webkit-background-clip: text; background-clip: text; }
+
+/* the light of the hour the day lands on, rising behind the words */
+#pb-day-card .pbd-glow { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+#pb-day-card.pbd-l-dawn .pbd-glow { background: radial-gradient(ellipse 55% 38% at 50% 78%, rgba(255, 176, 102, .26), rgba(214, 120, 110, .1) 55%, transparent 75%); }
+#pb-day-card.pbd-l-day .pbd-glow { background: radial-gradient(ellipse 60% 45% at 50% 55%, rgba(255, 226, 160, .2), transparent 70%); }
+#pb-day-card.pbd-l-dusk .pbd-glow { background: radial-gradient(ellipse 55% 38% at 50% 78%, rgba(220, 110, 120, .24), rgba(120, 80, 140, .1) 55%, transparent 75%); }
+#pb-day-card.pbd-l-night .pbd-glow { background: radial-gradient(ellipse 55% 45% at 50% 40%, rgba(130, 160, 230, .16), transparent 70%); }
+
+/* the caption rule: two lines out from a diamond */
+#pb-day-card .pbd-rule { display: flex; align-items: center; justify-content: center; gap: 1.1cqh; margin: 1.6cqh 0 1.2cqh; }
+#pb-day-card .pbd-bar { display: block; width: 17cqh; height: 1px; background: var(--pbd-accent, #d0b040); opacity: .85; }
+#pb-day-card .pbd-bar:first-child { transform-origin: 100% 50%; }
+#pb-day-card .pbd-bar:last-child { transform-origin: 0 50%; }
+#pb-day-card .pbd-dia { display: block; width: 1.1cqh; height: 1.1cqh; background: var(--pbd-accent, #d0b040); transform: rotate(45deg); }
+#pb-day-card .pbd-year { font-size: 2.6cqh; letter-spacing: .08em; color: var(--pbd-line, #eadfc4); min-height: 1.2em; }
+#pb-day-card .pbd-moonrow { margin-top: 1.6cqh; min-height: 3.2cqh; }
+#pb-day-card .pbd-moons { height: 3.2cqh; width: auto; display: block; filter: drop-shadow(0 0 .6cqh rgba(0, 0, 0, .8)); }
+#pb-day-card .pbd-moon-dark { fill: #26222c; stroke: #000; stroke-width: .4; }
+#pb-day-card .pbd-passed { margin-top: 2.4cqh; font-size: 2.6cqh; letter-spacing: .14em; color: var(--pbd-line, #eadfc4); min-height: 1.2em; }
+
+/* many days: the sky dial the sun and moons spin round */
+#pb-day-card .pbd-dialbox { margin-bottom: 3cqh; }
+#pb-day-card .pbd-dial { display: block; width: 19cqh; height: 19cqh; filter: drop-shadow(0 0 2cqh rgba(0, 0, 0, .7)); }
+#pb-day-card .pbd-ground { fill: rgba(0, 0, 0, .55); }
+#pb-day-card .pbd-ring { fill: none; stroke: color-mix(in srgb, var(--pbd-accent, #d0b040) 55%, transparent); stroke-width: 1.2; }
+#pb-day-card .pbd-horizon { stroke: color-mix(in srgb, var(--pbd-line, #eadfc4) 45%, transparent); stroke-width: .8; }
+#pb-day-card .pbd-sky-day { fill: #2f4a6e; }
+#pb-day-card .pbd-sky-twilight { fill: #4a3450; }
+#pb-day-card .pbd-sky-night { fill: #151a30; }
+#pb-day-card .pbd-arm { transform-origin: 60px 60px; transform-box: view-box; }
+#pb-day-card .pbd-sun { fill: var(--pbd-accent, #d0b040); filter: drop-shadow(0 0 2px var(--pbd-accent, #d0b040)); }
+
+/* ── version B: film bars (showFilm) — the map stays in view ── */
+#pb-day-card.pbd-film { display: block; }
+#pb-day-card.pbd-film .pbf-shade { position: absolute; inset: 0; background: radial-gradient(ellipse 90% 80% at 60% 45%, transparent 35%, rgba(0, 0, 0, .55)), linear-gradient(transparent 55%, rgba(0, 0, 0, .55)); }
+#pb-day-card.pbd-film .pbf-wash { position: absolute; inset: 0; mix-blend-mode: soft-light; background-size: 220% 100%; background-repeat: no-repeat; }
+#pb-day-card.pbd-film.pbd-l-dawn .pbf-wash { background-image: linear-gradient(90deg, rgba(255, 170, 90, .6), rgba(255, 120, 110, .35) 35%, rgba(60, 50, 120, .25) 55%, transparent 70%); }
+#pb-day-card.pbd-film.pbd-l-day .pbf-wash { background-image: linear-gradient(90deg, rgba(255, 236, 180, .6), rgba(255, 220, 150, .35) 45%, transparent 70%); }
+#pb-day-card.pbd-film.pbd-l-dusk .pbf-wash { background-image: linear-gradient(270deg, rgba(240, 110, 90, .7), rgba(160, 70, 140, .45) 35%, rgba(30, 30, 80, .3) 55%, transparent 70%); }
+#pb-day-card.pbd-film.pbd-l-night .pbf-wash { background-image: linear-gradient(90deg, rgba(40, 60, 140, .8), rgba(30, 40, 110, .6) 50%, rgba(30, 40, 110, .4)); }
+#pb-day-card.pbd-film .pbf-bar { position: absolute; left: 0; right: 0; height: 11cqh; background: #050404; box-shadow: 0 0 3cqh rgba(0, 0, 0, .6); overflow: hidden; }
+#pb-day-card.pbd-film .pbf-top { top: 0; }
+#pb-day-card.pbd-film .pbf-bot { bottom: 0; }
+
+/* the title: low on the left, like a chapter title */
+#pb-day-card.pbd-film .pbf-title { position: absolute; left: 7cqh; bottom: 15cqh; max-width: 70cqw;
+  text-shadow: 0 0 .6em rgba(0, 0, 0, .9), 0 .06em .14em rgba(0, 0, 0, .95); }
+#pb-day-card.pbd-film .pbf-wd { font-size: 2.6cqh; letter-spacing: .3em; color: var(--pbd-line, #eadfc4); opacity: .85; min-height: 1.2em; }
+#pb-day-card.pbd-film .pbf-date { font-size: 8cqh; line-height: 1.1; letter-spacing: .03em; white-space: nowrap; }
+#pb-day-card.pbd-film .pbf-rule { display: flex; align-items: center; gap: 1cqh; margin: 1.2cqh 0 1cqh .2cqh; }
+#pb-day-card.pbd-film .pbf-line { display: block; width: 46cqh; height: 1px; transform-origin: 0 50%;
+  background: linear-gradient(90deg, var(--pbd-accent, #d0b040), color-mix(in srgb, var(--pbd-accent, #d0b040) 40%, transparent) 70%, transparent); }
+#pb-day-card.pbd-film .pbf-under { display: flex; align-items: center; gap: 2cqh; font-size: 2.4cqh; letter-spacing: .08em; color: var(--pbd-line, #eadfc4); }
+#pb-day-card.pbd-film .pbf-under .pbd-moons { height: 2.6cqh; }
+#pb-day-card.pbd-film .pbf-passed { letter-spacing: .14em; opacity: .85; }
+
+/* many days: the sun's arc in the top bar, the ribbon of days in the bottom bar */
+#pb-day-card.pbd-film .pbf-arc { position: absolute; left: 20%; right: 20%; top: 2cqh; bottom: 2cqh; }
+#pb-day-card.pbd-film .pbf-path { position: absolute; left: 0; right: 0; top: 0; bottom: 0; border: 1px solid color-mix(in srgb, var(--pbd-accent, #d0b040) 35%, transparent);
+  border-bottom: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; }
+#pb-day-card.pbd-film .pbf-sun { position: absolute; left: 50%; top: 100%; width: 1.8cqh; height: 1.8cqh; margin: -.9cqh 0 0 -.9cqh; border-radius: 50%;
+  background: var(--pbd-accent, #d0b040); box-shadow: 0 0 1.4cqh var(--pbd-accent, #d0b040); }
+#pb-day-card.pbd-film .pbf-ribbon { position: absolute; inset: 0; display: flex; align-items: center;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent); mask-image: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent); }
+#pb-day-card.pbd-film .pbf-track { position: absolute; left: 50%; display: flex; gap: 6cqh; white-space: nowrap; }
+#pb-day-card.pbd-film .pbf-tick { font-size: 2.2cqh; color: var(--pbd-line, #eadfc4); opacity: .4; transition: opacity .2s, color .2s; }
+#pb-day-card.pbd-film .pbf-tick.pbf-on { opacity: 1; color: var(--pbd-color, #f4ead2); }
+#pb-day-card.pbd-film .pbf-mark { position: absolute; left: 50%; top: 1.4cqh; width: .9cqh; height: .9cqh; margin-left: -.45cqh; background: var(--pbd-accent, #d0b040); transform: rotate(45deg); }
+
+/* after it lifts: the corner dial and the chat date light up once, where the date lives */
+@keyframes pbd-landed { 0% { box-shadow: 0 0 0 0 transparent; } 25% { box-shadow: 0 0 14px 2px color-mix(in srgb, var(--color-warm-1, #ee9b3a) 60%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+#players .pb-clock.pbd-landed, .pb-chatclock.pbd-landed { animation: pbd-landed 2s ease-out; border-radius: 6px; }
+
+@media (prefers-reduced-motion: reduce) { #pb-day-card .pbd-veil { backdrop-filter: none; } }
