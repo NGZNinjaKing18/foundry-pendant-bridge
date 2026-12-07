@@ -105,3 +105,19 @@ test("hello → offer → answer: the whole set-up, through the linked window", 
   assert.ok(pcs[0].closed)
   assert.equal(L.listenState().on, false)
 })
+
+test("Foundry's own Music volume turns it up and down, measured from where Sound levels put it", () => {
+  assert.equal(L.foundryMusicScale(0.5, undefined), 1)          // never calibrated: Foundry's default is the normal
+  assert.equal(L.foundryMusicScale(0.25, undefined), 0.5)
+  assert.equal(L.foundryMusicScale(0.4, 0.4), 1)                // calibrated: where Sound levels set it is the normal
+  assert.equal(L.foundryMusicScale(0, 0.4), 0)
+  assert.equal(L.foundryMusicScale(1, 0.2), 2)                  // capped
+  assert.equal(L.foundryMusicScale(null, 0.4), 1)               // unreadable: leave it alone
+  assert.equal(L.listenTarget({ level: 0.6, scale: 0.5 }), 0.3)
+  assert.equal(L.listenTarget({ level: 0.8, scale: 2 }), 1)
+  assert.equal(L.listenTarget({ level: 0.8, scale: 1, hushed: true }), 0)
+})
+
+test("it makes way for the main menu's music and for Sound levels, and follows Foundry's Music slider", () => {
+  for (const h of ["pendantBridgeMainMenu", "pendantBridgeSoundCheck", "pendantBridgeAudioProfile", "globalPlaylistVolumeChanged"]) assert.ok(hooks[h]?.length, h)
+})

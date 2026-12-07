@@ -455,6 +455,8 @@ function draw(menu, c) {
   document.body.classList.add("pb-menu-on")
   shownId = menu.id
   announceMenu(true)
+  document.body.dataset.pbMenuMusic = menu.music?.src ? "1" : ""
+  Hooks.callAll("pendantBridgeMainMenu", { on: true, music: !!menu.music?.src })   // Hear it here makes way for the menu's music
   try { playMusic(menu.music) } catch (e) { console.warn("[pendant-bridge] main menu music", e) }
 }
 
@@ -561,6 +563,8 @@ export function closeMainMenu() {
   document.getElementById(ROOT)?.remove()
   document.body.classList.remove("pb-menu-on")
   announceMenu(false)
+  delete document.body.dataset.pbMenuMusic
+  Hooks.callAll("pendantBridgeMainMenu", { on: false, music: false })
 }
 
 export const mainMenuShowing = () => shownId != null
