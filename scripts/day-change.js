@@ -6,8 +6,8 @@
 //              the gold rule with its diamond), weekday over it, year + moons under it; then it lifts.
 //   2+ days    the days flip past fast while the sun and moons spin round a sky dial on the card,
 //              landing on today with "6 days passed" under it.
-//   sound      a short dawn sting (made here, no file) at the player's own Sound levels background;
-//              a soft tick per day while they flip.
+//   sound      the campaign's new-day sound (clock.daySound: bells · horn · drum · choir · chimes · none, made
+//              here, no file) at the player's own Sound levels background; a soft tick per day while they flip.
 //
 // Trigger: clock.js's "pendantClockChanged". Only FORWARD moves of the same campaign (or the world date)
 // show — any move that crosses midnight, hour steps included. The first clock after loading never shows,
@@ -318,7 +318,7 @@ export async function showNewDay(clock, days = 1, { cal = null, sound = true, lo
       anim(glow, [{ opacity: 0, transform: "translateY(8cqh) scale(.9)" }, { opacity: 1, transform: "none" }], { duration: 2200, delay: 200, easing: "ease-out" })
       const date = blk.querySelector(".pbd-date")
       if (date && !reduced()) anim(date, [{ backgroundPosition: "130% 0" }, { backgroundPosition: "-30% 0" }], { duration: 1600, delay: 1500, easing: "ease-in-out", pseudoElement: "::after" })
-      if (sound) { try { playDawn() } catch { /* no audio */ } }
+      if (sound) { try { playDaySound(clock.daySound) } catch { /* no audio */ } }
     } else {
       anim(blk, [{ opacity: 0, transform: "translateY(100%)", filter: "blur(.3cqh)" }, { opacity: 1, transform: "none", filter: "blur(0)" }], { duration: beat * 600, delay: cur ? beat * 250 : 0, easing: "cubic-bezier(.25,1,.5,1)" })
       if (sound) { try { playTick() } catch { /* no audio */ } }
@@ -341,10 +341,164 @@ export async function showNewDay(clock, days = 1, { cal = null, sound = true, lo
 }
 
 // ── version B: film bars ──────────────────────────────────────
-// The map stays in view. Black bars close in top and bottom like a film, the screen takes the light of the
-// hour it lands on (a dawn wash sweeping in from the east…), and the date writes itself low on the left like
-// a chapter title. Many days: the sun runs its arc along the top bar once a day while a ribbon of days slides
-// past in the bottom bar, stopping on today.
+// The map stays in view and the camera pushes in a little. Black bars close in top and bottom like a film,
+// the screen takes the light of the hour it lands on (a dawn wash sweeping in from the east…), and the date
+// writes itself low on the left like a chapter title.
+// Many days: the top bar is the sky — the sun and the world's own moons (RealmScreen's lunar model: each
+// moon's cycle, phase offset, size and colour, the day's sunrise and sunset) cross it hour by hour, rising
+// and setting through the bar's lower edge, stars out at night; a ribbon of days slides past in the bottom
+// bar, stopping on today.
+
+/** RealmScreen's dial angle (foundryClockModel dialAngle): 0 = overhead, ±π/2 = the horizon, day stretched to sunrise–sunset. */
+export function dialAngle(f, { rise = 0.25, set = 0.75 } = {}) {
+  const x = n(f) - Math.floor(n(f))
+  const day = Math.max(0.0001, set - rise)
+  if (x >= rise && x <= set) return -Math.PI / 2 + Math.PI * (x - rise) / day
+  const night = Math.max(0.0001, 1 - day)
+  const g = (((x - set) % 1) + 1) % 1
+  return Math.PI / 2 + Math.PI * g / night
+}
+/** A moon's phase (0 new … 0.5 full) on absolute day k — RealmScreen's rule (lunarWeather moonPhase): whole days of its
+ *  own cycle from its offset. Older RealmScreen sent no cycle: count back from today's phase over 28 days. */
+export function phaseOn(m, k, to) {
+  const cl = n(m?.cycle, 0)
+  if (cl > 0) { const d = Math.floor(k); return ((((n(m.phase0) * cl + d) % cl) + cl) % cl) / cl }
+  return (((n(m?.phase) - (to - k) / 28) % 1) + 1) % 1
+}
+/** The hour of the day (0–1) a clock is at. */
+export const dayFrac = (c) => { const h = Math.max(1, n(c?.hoursPerDay, 24)); const t = n(c?.worldTime) / 3600; return ((t % h) + h) % h / h }
+
+/** The new-day sounds (campaign.foundry.daySound in RealmScreen). */
+export const DAY_SOUNDS = ["bells", "horn", "drum", "choir", "chimes", "none"]
+
+/** Horn: a low drone and a rising fifth, brassy, far off. */
+export function playHorn(volume = vol()) {
+  const a = ctx(); if (!a || volume <= 0) return
+  const t0 = a.currentTime + 0.05, bus = out(a, volume * 0.8)
+  const note = (fq, at, dur, g0) => {
+    for (const det of [-6, 5]) {
+      const o = a.createOscillator(), lp = a.createBiquadFilter(), g = a.createGain()
+      o.type = "sawtooth"; o.frequency.setValueAtTime(fq * 0.985, t0 + at); o.frequency.linearRampToValueAtTime(fq, t0 + at + 0.18); o.detune.value = det
+      lp.type = "lowpass"; lp.Q.value = 1.2
+      lp.frequency.setValueAtTime(250, t0 + at); lp.frequency.linearRampToValueAtTime(1100, t0 + at + 0.35); lp.frequency.linearRampToValueAtTime(600, t0 + at + dur)
+      g.gain.setValueAtTime(0, t0 + at); g.gain.linearRampToValueAtTime(g0, t0 + at + 0.25); g.gain.setValueAtTime(g0, t0 + at + dur - 0.5); g.gain.linearRampToValueAtTime(0, t0 + at + dur)
+      o.connect(lp); lp.connect(g); g.connect(bus); o.start(t0 + at); o.stop(t0 + at + dur + 0.05)
+    }
+  }
+  note(73.42, 0, 4.2, 0.08); note(146.83, 0.3, 1.1, 0.12); note(220, 1.35, 2.4, 0.12)
+}
+/** Drum: three deep war-drum hits, the last one held in the hall. */
+export function playDrum(volume = vol()) {
+  const a = ctx(); if (!a || volume <= 0) return
+  const t0 = a.currentTime + 0.05, bus = out(a, volume)
+  ;[[0, 0.7], [0.42, 0.55], [1.05, 1]].forEach(([at, g0]) => {
+    const o = a.createOscillator(), g = a.createGain()
+    o.type = "sine"; o.frequency.setValueAtTime(120, t0 + at); o.frequency.exponentialRampToValueAtTime(48, t0 + at + 0.5)
+    g.gain.setValueAtTime(0, t0 + at); g.gain.linearRampToValueAtTime(g0 * 0.55, t0 + at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 1.4)
+    o.connect(g); g.connect(bus); o.start(t0 + at); o.stop(t0 + at + 1.5)
+    const len = Math.floor(a.sampleRate * 0.12), b = a.createBuffer(1, len, a.sampleRate), d = b.getChannelData(0)
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3)
+    const src = a.createBufferSource(), lp = a.createBiquadFilter(), gn = a.createGain()
+    src.buffer = b; lp.type = "lowpass"; lp.frequency.value = 900; gn.gain.value = g0 * 0.25
+    src.connect(lp); lp.connect(gn); gn.connect(bus); src.start(t0 + at)
+  })
+}
+/** Choir: a soft "ah" chord swelling in and away. */
+export function playChoir(volume = vol()) {
+  const a = ctx(); if (!a || volume <= 0) return
+  const t0 = a.currentTime + 0.05, bus = out(a, volume * 0.8)
+  for (const fq of [146.83, 220, 293.66, 369.99]) {
+    for (const det of [-9, 0, 8]) {
+      const o = a.createOscillator(), g = a.createGain()
+      o.type = "sawtooth"; o.frequency.value = fq; o.detune.value = det
+      const f1 = a.createBiquadFilter(), f2 = a.createBiquadFilter(), mix = a.createGain()
+      f1.type = "bandpass"; f1.frequency.value = 800; f1.Q.value = 6
+      f2.type = "bandpass"; f2.frequency.value = 1150; f2.Q.value = 7
+      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.05, t0 + 1.3); g.gain.linearRampToValueAtTime(0.04, t0 + 3); g.gain.linearRampToValueAtTime(0, t0 + 4.6)
+      o.connect(f1); o.connect(f2); f1.connect(mix); f2.connect(mix); mix.connect(g); g.connect(bus); o.start(t0); o.stop(t0 + 4.7)
+    }
+  }
+}
+/** Chimes: a high, quick run of little bells. */
+export function playChimes(volume = vol()) {
+  const a = ctx(); if (!a || volume <= 0) return
+  const t0 = a.currentTime + 0.05, bus = out(a, volume * 0.7)
+  ;[1174.66, 1318.51, 1567.98, 1760, 2349.32, 1975.53].forEach((fq, i) => {
+    const at = i * 0.13 + Math.random() * 0.04
+    for (const [h, gv] of [[1, 0.09], [2.4, 0.03]]) {
+      const o = a.createOscillator(), g = a.createGain()
+      o.type = "sine"; o.frequency.value = fq * h
+      g.gain.setValueAtTime(0, t0 + at); g.gain.linearRampToValueAtTime(gv, t0 + at + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 1.8)
+      o.connect(g); g.connect(bus); o.start(t0 + at); o.stop(t0 + at + 1.9)
+    }
+  })
+}
+export function playDaySound(kind) {
+  const k = DAY_SOUNDS.includes(kind) ? kind : "bells"
+  if (k === "none") return
+  ;({ bells: playDawn, horn: playHorn, drum: playDrum, choir: playChoir, chimes: playChimes })[k]()
+}
+
+/** Push the view in a little while the title shows (Foundry's canvas; elsewhere #board), and back after. */
+function pushIn(ms) {
+  try {
+    if (globalThis.canvas?.ready && typeof canvas.animatePan === "function") {
+      const s0 = canvas.stage.scale.x
+      canvas.animatePan({ scale: s0 * 1.08, duration: ms, easing: "easeInOutCosine" })
+      return () => canvas.animatePan({ scale: s0, duration: 1400, easing: "easeInOutCosine" })
+    }
+  } catch { /* no canvas */ }
+  const b = document.getElementById("board")
+  if (!b?.animate) return () => {}
+  const a = b.animate([{ transform: "scale(1)" }, { transform: "scale(1.08)" }], { duration: ms, fill: "both", easing: "ease-in-out" })
+  return () => { const cur = getComputedStyle(b).transform; a.cancel(); b.animate([{ transform: cur }, { transform: "scale(1)" }], { duration: 1400, easing: "ease-in-out" }) }
+}
+
+/** The sky strip in the top bar: dome line, horizon, stars, the sun and every moon (phase disc, true relative size). */
+function skyStrip(clock) {
+  const box = el("div", "pbf-sky")
+  const stars = el("div", "pbf-stars")
+  let seed = 7
+  const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280 }
+  for (let i = 0; i < 46; i++) { const s = el("i"); s.style.cssText = `left:${(rnd() * 100).toFixed(1)}%;top:${(rnd() * 92).toFixed(1)}%;--s:${(0.5 + rnd() * 0.9).toFixed(2)};--tw:${(1.5 + rnd() * 3).toFixed(1)}s`; stars.append(s) }
+  const arc = el("div", "pbf-arc", `<svg class="pbf-dome" viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><path d="M0,50 A50,50 0 0 1 100,50" vector-effect="non-scaling-stroke"/></svg><i class="pbf-horizon"></i>`)
+  const sun = el("i", "pbf-body pbf-sun")
+  arc.append(sun)
+  const moons = arr(clock.moons).map(m => {
+    const b = el("i", "pbf-body pbf-moon")
+    const d = Math.max(1.1, 2.7 * Math.min(1, n(m.rel, 1)))
+    b.style.setProperty("--d", `${d}cqh`)
+    b.style.setProperty("--mc", hex(m.color, "#d8d4c8"))
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" class="pbf-moon-dark"/><path class="pbf-moon-lit" fill="${hex(m.color, "#d8d4c8")}"/></svg>`
+    b.title = m.name || ""
+    arc.append(b)
+    return { m, b, lit: b.querySelector(".pbf-moon-lit") }
+  })
+  box.append(stars, arc)
+  const place = (el$, a) => {
+    const up = Math.cos(a)
+    el$.style.left = `${(50 + 50 * Math.sin(a)).toFixed(2)}%`
+    el$.style.top = `${((1 - up) * 100).toFixed(2)}%`
+    el$.style.opacity = up > -0.05 ? "1" : "0"
+  }
+  /** Draw the sky at hour `f` (0–1) of absolute day `k`; `to` = today. */
+  const draw = (f, k, to) => {
+    const light = clock.daylight || {}
+    const sa = dialAngle(f, light)
+    place(sun, sa)
+    const night = Math.max(0, Math.min(1, (-Math.cos(sa) + 0.1) / 0.35))
+    box.style.setProperty("--night", night.toFixed(3))
+    box.style.setProperty("--sunx", `${(50 + 50 * Math.sin(sa)).toFixed(1)}%`)
+    box.style.setProperty("--sunup", Math.max(0, Math.cos(sa)).toFixed(3))
+    for (const o of moons) {
+      const ph = phaseOn(o.m, k, to)
+      place(o.b, dialAngle(f - ph, light))
+      o.lit.setAttribute("d", moonPath(12, 12, 11, ph))
+    }
+  }
+  return { box, draw }
+}
+
 export async function showFilm(clock, days = 1, { cal = null, sound = true, look = null, from = null } = {}) {
   if (!clock) return
   const swap = !!showing
@@ -353,9 +507,15 @@ export async function showFilm(clock, days = 1, { cal = null, sound = true, look
   const lk = look || lookNow()
   const to = dayOf(clock)
   const N = Math.max(1, Math.floor(days))
+  const fEnd = dayFrac(clock)
   const finalLb = { wd: clock.weekday || "", day: clock.dateDay || clock.date || "", year: clock.dateYear || "" }
-  const flips = N > 1 && !reduced() ? flipDays(to, N, 16) : [to]
-  const labels = flips.map((k, i) => (i === flips.length - 1 ? finalLb : labelOf(cal, k) || { wd: "", day: `${ord(Math.max(1, N - (to - k)))} day`, year: "" }))
+  const many = N > 1 && !reduced()
+  // Up to 16 days: the real hours, day by day, from the same hour N days back. More: 16 days picked out, one turn each.
+  const dense = many && N <= 16
+  const flips = !many ? [to] : dense ? Array.from({ length: N + 1 }, (_, i) => to - N + i) : flipDays(to, N, 16)
+  const fromLb = from?.dateDay ? { wd: from.weekday || "", day: from.dateDay, year: from.dateYear || "" } : null
+  const labels = flips.map((k, i) => (i === flips.length - 1 ? finalLb
+    : labelOf(cal, k) || (dense && i === 0 && fromLb) || { wd: "", day: k === to - N ? "" : `${ord(Math.max(1, N - (to - k)))} day`, year: "" }))
 
   const root = el("div", `pbd-film pbd-l-${lightOf(clock)}`)
   root.id = ROOT
@@ -367,11 +527,9 @@ export async function showFilm(clock, days = 1, { cal = null, sound = true, look
   const wash = el("div", "pbf-wash")
   const shade = el("div", "pbf-shade")
   const top = el("div", "pbf-bar pbf-top"), bot = el("div", "pbf-bar pbf-bot")
-  // the sun's arc along the top bar (many days)
-  const arc = N > 1 ? el("div", "pbf-arc", `<i class="pbf-path"></i><i class="pbf-sun"></i>`) : null
-  if (arc) top.append(arc)
-  // the ribbon of days in the bottom bar (many days)
-  const ribbon = N > 1 ? el("div", "pbf-ribbon") : null
+  const sky = many ? skyStrip(clock) : null
+  if (sky) top.append(sky.box)
+  const ribbon = many ? el("div", "pbf-ribbon") : null
   const track = ribbon ? el("div", "pbf-track") : null
   if (ribbon) {
     labels.forEach((lb, i) => { const t = el("span", "pbf-tick", esc(lb.day)); if (i === labels.length - 1) t.classList.add("pbf-today"); track.append(t) })
@@ -387,14 +545,17 @@ export async function showFilm(clock, days = 1, { cal = null, sound = true, look
   root.append(wash, shade, top, bot, title)
   document.body.appendChild(root)
 
-  let lifted = false, resolveDone
+  let lifted = false, resolveDone, raf = 0
   const done = new Promise(r => { resolveDone = r })
-  const cut = () => { if (lifted) return; lifted = true; removeEventListener("keydown", onKey, true); root.remove(); resolveDone() }
+  const unpush = pushIn(7000)
+  const cut = () => { if (lifted) return; lifted = true; cancelAnimationFrame(raf); removeEventListener("keydown", onKey, true); unpush(); root.remove(); resolveDone() }
   const lift = async (fast = false) => {
     if (lifted) return
     lifted = true
+    cancelAnimationFrame(raf)
     removeEventListener("keydown", onKey, true)
     const d = fast ? 400 : 1400
+    unpush()
     anim(title, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-2cqh)" }], { duration: d * 0.7, easing: "ease-in" })
     anim(wash, [{ opacity: 1 }, { opacity: 0 }], { duration: d * 1.4 })
     anim(shade, [{ opacity: 1 }, { opacity: 0 }], { duration: d })
@@ -418,38 +579,63 @@ export async function showFilm(clock, days = 1, { cal = null, sound = true, look
   anim(wash, [{ opacity: 0, backgroundPosition: "100% 0" }, { opacity: 1, backgroundPosition: "0% 0" }], { duration: 2600, easing: "ease-out" })
   for (const e of [rule, under]) e.style.opacity = "0"
   title.style.opacity = "0"
+  // where the sky is at progress p (0–1): { f (hour), k (day), i (which label) }
+  const skyAt = (p) => {
+    if (dense) {
+      const r = (to - N + fEnd) + N * p
+      const k = Math.min(to, Math.floor(r + 1e-9))
+      return { f: r - Math.floor(r), k, i: k - (to - N) }
+    }
+    const t = (flips.length - 1) * p, i = Math.floor(t), u = t - i
+    const next = i < flips.length - 1 && fEnd + u >= 1
+    return { f: (fEnd + u) % 1, k: next ? flips[i + 1] : flips[i], i: next ? i + 1 : i }
+  }
+  if (sky) sky.draw(fEnd, flips[0], to)
   await wait(swap ? 0.1 : 0.6)
   if (lifted) return done
   anim(title, [{ opacity: 0 }, { opacity: 1 }], { duration: 500 })
 
-  if (N > 1) {
-    const beat = flipBeat(flips.length)
-    // the sun: one pass along the arc a day (left = sunrise, right = sunset)
-    const sun = arc.querySelector(".pbf-sun")
-    anim(sun, [{ left: "0%", top: "100%" }, { left: "15%", top: "35%" }, { left: "50%", top: "0%" }, { left: "85%", top: "35%" }, { left: "100%", top: "100%" }], { duration: Math.max(200, beat * 1000), iterations: flips.length, easing: "linear", fill: "none" })
-    // the ribbon slides so each day passes under the mark
+  if (many) {
+    const dur = (dense ? Math.min(5, Math.max(2, N * 0.6)) : 5) * 1000
     const ticks = [...track.children]
     const xOf = (i) => -(ticks[i].offsetLeft + ticks[i].offsetWidth / 2)
     track.style.transform = `translateX(${xOf(0)}px)`
-    for (let i = 0; i < flips.length && !lifted; i++) {
-      const last = i === flips.length - 1
-      ticks.forEach((t, j) => t.classList.toggle("pbf-on", j === i))
-      anim(track, [{ transform: track.style.transform }, { transform: `translateX(${xOf(i)}px)` }], { duration: beat * 500, easing: "cubic-bezier(.3,.7,.3,1)" })
-      track.style.transform = `translateX(${xOf(i)}px)`
-      if (!last) {
-        wd.textContent = labels[i].wd; date.textContent = labels[i].day
-        anim(date, [{ opacity: .35, transform: "translateY(.6cqh)" }, { opacity: 1, transform: "none" }], { duration: beat * 600 })
-        if (sound) { try { playTick() } catch { /* no audio */ } }
-        await wait(beat)
+    ticks[0].classList.add("pbf-on")
+    let shown = 0
+    const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+    await new Promise((res) => {
+      const t0 = performance.now()
+      const frame = (now) => {
+        if (lifted || !root.isConnected) return res()
+        const p = Math.min(1, (now - t0) / dur)
+        const s = skyAt(ease(p))
+        sky.draw(s.f, s.k, to)
+        if (s.i !== shown && s.i < labels.length - 1) {
+          shown = s.i
+          ticks.forEach((t, j) => t.classList.toggle("pbf-on", j === shown))
+          anim(track, [{ transform: track.style.transform }, { transform: `translateX(${xOf(shown)}px)` }], { duration: 380, easing: "cubic-bezier(.3,.7,.3,1)" })
+          track.style.transform = `translateX(${xOf(shown)}px)`
+          wd.textContent = labels[shown].wd; date.textContent = labels[shown].day
+          anim(date, [{ opacity: .35, transform: "translateY(.6cqh)" }, { opacity: 1, transform: "none" }], { duration: 300 })
+          if (sound && clock.daySound !== "none") { try { playTick() } catch { /* no audio */ } }
+        }
+        if (p >= 1) return res()
+        raf = requestAnimationFrame(frame)
       }
-    }
+      raf = requestAnimationFrame(frame)
+    })
     if (lifted) return done
+    const last = labels.length - 1
+    ticks.forEach((t, j) => t.classList.toggle("pbf-on", j === last))
+    anim(track, [{ transform: track.style.transform }, { transform: `translateX(${xOf(last)}px)` }], { duration: 380, easing: "cubic-bezier(.3,.7,.3,1)" })
+    track.style.transform = `translateX(${xOf(last)}px)`
+    sky.draw(fEnd, to, to)
   }
   // today writes itself, left to right
   wd.textContent = finalLb.wd; date.textContent = finalLb.day
   anim(wd, [{ opacity: 0, letterSpacing: ".6em" }, { opacity: .85, letterSpacing: ".3em" }], { duration: 1200 })
-  anim(date, [{ clipPath: "inset(0 100% 0 0)", opacity: 1 }, { clipPath: "inset(0 0 0 0)", opacity: 1 }], { duration: 1400, easing: "cubic-bezier(.4,0,.2,1)" })
-  if (sound) { try { playDawn() } catch { /* no audio */ } }
+  anim(date, [{ clipPath: "inset(-50% 100% -50% 0)", opacity: 1 }, { clipPath: "inset(-50% -60% -50% 0)", opacity: 1 }], { duration: 1400, easing: "cubic-bezier(.4,0,.2,1)" })
+  if (sound) { try { playDaySound(clock.daySound) } catch { /* no audio */ } }
   await wait(0.9)
   if (lifted) return done
   anim(rule, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 })
@@ -481,7 +667,7 @@ const menuUp = () => document.body.classList.contains("pb-menu-on")
 /** Every clock change: a forward move into a new day shows the card (exported for the harness). */
 export function onClockChanged(c) {
   const prev = last
-  last = c ? { campaignId: c.campaignId || null, worldTime: c.worldTime, hoursPerDay: c.hoursPerDay } : null
+  last = c ? { campaignId: c.campaignId || null, worldTime: c.worldTime, hoursPerDay: c.hoursPerDay, weekday: c.weekday, dateDay: c.dateDay, dateYear: c.dateYear } : null
   // a step while a card is still up (the GM pressing +1d twice): one card, counted from where the first began
   const from = showing?.from && daysPassed(showing.from, c) > 0 ? showing.from : prev
   const d = daysPassed(from, c)

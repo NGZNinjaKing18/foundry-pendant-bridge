@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 globalThis.Hooks = { on() {}, once() {}, callAll() {} }
-const { dayOf, daysPassed, flipDays, flipBeat, labelOf, passedWords, skyFill, lightOf } = await import("../scripts/day-change.js")
+const { dayOf, daysPassed, flipDays, flipBeat, labelOf, passedWords, skyFill, lightOf, dialAngle, phaseOn, dayFrac, DAY_SOUNDS } = await import("../scripts/day-change.js")
 
 const clk = (day, hour = 0, campaignId = "c1", hpd = 24) => ({ campaignId, hoursPerDay: hpd, worldTime: (day * hpd + hour) * 3600 })
 
@@ -73,4 +73,26 @@ test("skyFill: night under the horizon, day overhead", () => {
   assert.equal(skyFill(180), "rgb(21,26,48)")
   assert.equal(skyFill(0), "rgb(47,74,110)")
   assert.notEqual(skyFill(90), skyFill(0))
+})
+
+test("dialAngle: RealmScreen's dial — overhead at midday, horizon at sunrise and sunset", () => {
+  const L = { rise: 0.25, set: 0.75 }
+  assert.ok(Math.abs(dialAngle(0.5, L)) < 1e-9)
+  assert.ok(Math.abs(dialAngle(0.25, L) + Math.PI / 2) < 1e-9)
+  assert.ok(Math.abs(dialAngle(0.75, L) - Math.PI / 2) < 1e-9)
+  assert.ok(Math.abs(dialAngle(0, L) - Math.PI) < 1e-9)
+})
+
+test("phaseOn: RealmScreen's moon rule — whole days of the moon's own cycle", () => {
+  const m = { cycle: 10, phase0: 0.2 }
+  assert.equal(phaseOn(m, 0, 0), 0.2)
+  assert.equal(phaseOn(m, 3, 3), 0.5)
+  assert.equal(phaseOn(m, 3.9, 3.9), 0.5)          // an hour fraction doesn't move it
+  assert.equal(phaseOn(m, 8, 8), 0)
+  assert.ok(Math.abs(phaseOn({ phase: 0.5 }, 9, 10) - (0.5 - 1 / 28)) < 1e-9)   // older RealmScreen: no cycle sent
+})
+
+test("dayFrac + DAY_SOUNDS", () => {
+  assert.equal(dayFrac({ hoursPerDay: 24, worldTime: (5 * 24 + 6) * 3600 }), 0.25)
+  assert.deepEqual(DAY_SOUNDS, ["bells", "horn", "drum", "choir", "chimes", "none"])
 })

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>New Day Harness</title>
+<title>New Day (B) Harness</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Signika:wght@400;600&family=Roboto+Slab:wght@500;700&display=swap">
 <link rel="stylesheet" href="../../styles/pendant-bridge.css">
-<link rel="stylesheet" href="../../styles/day-change.css">
+<script>document.write(`<link rel="stylesheet" href="../../styles/day-change.css?t=${Date.now()}">`)</script>
 <style id="pb-main-menu-fonts">
 @font-face{font-family:"PB Garineldo";src:url("../../assets/fonts/Garineldo.otf") format("opentype");font-display:block}
 @font-face{font-family:"PB Garineldo No1";src:url("../../assets/fonts/GarineldoNo01.otf") format("opentype");font-display:block}
@@ -86,14 +86,15 @@ body:has(#pb-day-card) #bar { opacity: 0; pointer-events: none; transition: opac
   <button data-d="40">+40 days</button>
   <button data-d="-1">Back a day</button>
   <span class="sep"></span>
-  <span>Version</span><select id="look"><option value="card">A · Title card</option><option value="film" selected>B · Film bars</option></select>
   <span>New day</span><select id="mode"><option value="both">Card + sound</option><option value="card">Card only</option><option value="off">Off</option></select>
   <span>Font</span><select id="font"><option value="garineldo">Garineldo</option><option value="garineldo1">Garineldo No. 1</option><option value="prida">Prida 65</option><option value="foundry">Foundry’s own</option></select>
   <span id="log"></span>
+  <span>Campaign’s new day sound</span><select id="snd"><option>bells</option><option>horn</option><option>drum</option><option>choir</option><option>chimes</option><option>none</option></select>
 </div>
 
 <script type="module">
 const MOD = "pendant-bridge"
+const DC = "../../scripts/day-change.js?t=" + Date.now()   // always the newest copy
 const $ = (s) => document.querySelector(s)
 const log = (t) => { $("#log").textContent = t; console.log("[harness]", t) }
 
@@ -110,13 +111,17 @@ window.ui = { notifications: { info: (t) => toast(t), warn: (t) => toast(t), err
 function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2500) }
 
 const { applyClock, setClockLive, setClockSender } = await import("../../scripts/clock.js")
-const { setDayCalendar } = await import("../../scripts/day-change.js")
+const { setDayCalendar } = await import(DC)
 Hooks.callAll("init")
 
 // ── a made-up calendar (12 months × 30 days, a 7-day week, two moons) ──
 const MONTHS = ["Frostwake", "Thawing", "MistMorn", "Bloomtide", "Highsun", "Emberfall", "Reaping", "Duskwane", "Rimefall", "Longnight", "StarFall", "Yearsend"]
 const DAYS = ["Sunsday", "Moonsday", "Ironday", "Wellday", "Thornday", "Fireday", "Starday"]
-const MOONS = [{ name: "Ilun", color: "#e8e2d0", period: 29.5, off: 0.1, rel: 1 }, { name: "Vesh", color: "#d89a9a", period: 11, off: 0.6, rel: 0.55 }]
+// RealmScreen's lunar model (lunarWeather moonPhase + foundryClockModel dialAngle): cycle days, phase0 offset, size, colour
+const MOONS = [{ name: "Ilun", color: "#e8e2d0", cycle: 29, phase0: 0.1, rel: 1 }, { name: "Vesh", color: "#d89a9a", cycle: 11, phase0: 0.6, rel: 0.55 }, { name: "Sarn", color: "#9fb6d8", cycle: 47, phase0: 0.3, rel: 0.3 }]
+const LIGHT = { rise: 0.27, set: 0.77 }
+let daySound = "bells"
+const { dialAngle, phaseOn } = await import(DC)
 const yearOf = (y) => `Year ${y} · Age of Ash`
 const cal = { dayNames: DAYS, months: [] }
 for (let y = 97; y <= 100; y++) MONTHS.forEach((name, i) => {
@@ -131,14 +136,15 @@ const r3 = (v) => Math.round(v * 1000) / 1000
 let day = (98 * 12 + 2) * 30 + 12, hour = 21   // 13th of MistMorn, Year 98, 9 pm
 function clockNow() {
   const y = Math.floor(day / 360), mi = Math.floor((day % 360) / 30), d = (day % 30) + 1
-  const f = hour / 24, sunA = 2 * Math.PI * (f - 0.5), c = Math.cos(sunA)
+  const f = hour / 24, sunA = dialAngle(f, LIGHT), c = Math.cos(sunA)
   const part = hour < 5 ? "Night" : hour < 8 ? "Dawn" : hour < 12 ? "Morning" : hour < 17 ? "Afternoon" : hour < 20 ? "Evening" : "Night"
   return {
     campaignId: "c1", campaignName: "Death To Divinity", session: true,
     date: `${ord(d)} of ${MONTHS[mi]}, ${yearOf(y)}`, dateDay: `${ord(d)} of ${MONTHS[mi]}`, dateYear: yearOf(y), weekday: DAYS[day % 7],
     time: `${pad(hour)}:00`, part, hoursPerDay: 24,
     sun: { angle: r3(sunA), up: c > 0 }, sky: c > 0.2 ? "day" : c > -0.2 ? "twilight" : "night",
-    moons: MOONS.map(m => { const ph = (((day + f) / m.period + m.off) % 1 + 1) % 1; return { name: m.name, color: m.color, phase: r3(ph), rel: m.rel, angle: r3(2 * Math.PI * (f - ph - 0.5)) } }),
+    daylight: LIGHT, daySound,
+    moons: MOONS.map(m => { const ph = phaseOn(m, day, day); return { name: m.name, color: m.color, phase: r3(ph), rel: m.rel, angle: r3(dialAngle(f - ph, LIGHT)), cycle: m.cycle, phase0: m.phase0 } }),
     worldTime: (day * 24 + hour) * 3600,
   }
 }
@@ -165,7 +171,7 @@ $("#bar").addEventListener("click", (ev) => {
   else if (b.dataset.d) step({ days: +b.dataset.d })
 })
 $("#who").addEventListener("change", (e) => { game.user.isGM = e.target.value === "gm"; rerender() })
-$("#look").addEventListener("change", (e) => { settings.newDayLook = e.target.value })
+$("#snd").addEventListener("change", (e) => { daySound = e.target.value })
 $("#mode").addEventListener("change", (e) => { settings.newDay = e.target.value })
 $("#font").addEventListener("change", (e) => { settings.mainMenu = { menus: [{ id: "m1", name: "Albuna", buttons: { font: e.target.value } }] } })
 window.__harness = { step, clockNow, cal }
