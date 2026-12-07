@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 globalThis.Hooks = { on() {}, once() {}, callAll() {} }
-const { dayOf, daysPassed, flipDays, flipBeat, labelOf, passedWords, skyFill, lightOf, dialAngle, phaseOn, dayFrac, DAY_SOUNDS } = await import("../scripts/day-change.js")
+const { dayOf, daysPassed, flipDays, flipBeat, labelOf, passedWords, skyFill, lightOf, dialAngle, phaseOn, phaseAt, litOf, dayFrac, DAY_SOUNDS } = await import("../scripts/day-change.js")
 
 const clk = (day, hour = 0, campaignId = "c1", hpd = 24) => ({ campaignId, hoursPerDay: hpd, worldTime: (day * hpd + hour) * 3600 })
 
@@ -95,4 +95,17 @@ test("phaseOn: RealmScreen's moon rule — whole days of the moon's own cycle", 
 test("dayFrac + DAY_SOUNDS", () => {
   assert.equal(dayFrac({ hoursPerDay: 24, worldTime: (5 * 24 + 6) * 3600 }), 0.25)
   assert.deepEqual(DAY_SOUNDS, ["bells", "horn", "drum", "choir", "chimes", "none"])
+})
+
+test("phaseAt: smooth through the hours, exactly the whole-day phase at the hour the card lands on", () => {
+  const m = { cycle: 10, phase0: 0.2 }, fEnd = 0.25
+  for (const k of [0, 3, 7, 12]) assert.ok(Math.abs(phaseAt(m, k + fEnd, 12, fEnd) - phaseOn(m, k, 12)) < 1e-9)
+  const a = phaseAt(m, 5.999, 12, fEnd), b = phaseAt(m, 6.001, 12, fEnd)
+  assert.ok(Math.abs(b - a) < 0.001)                 // no jump at midnight
+})
+
+test("litOf: new dark, full lit, quarters half", () => {
+  assert.equal(litOf(0), 0)
+  assert.equal(litOf(0.5), 1)
+  assert.ok(Math.abs(litOf(0.25) - 0.5) < 1e-9)
 })

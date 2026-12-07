@@ -346,7 +346,8 @@ export async function showNewDay(clock, days = 1, { cal = null, sound = true, lo
 // writes itself low on the left like a chapter title.
 // Many days: the top bar is the sky — the sun and the world's own moons (RealmScreen's lunar model: each
 // moon's cycle, phase offset, size and colour, the day's sunrise and sunset) cross it hour by hour, rising
-// and setting through the bar's lower edge, stars out at night; a ribbon of days slides past in the bottom
+// and setting through the bar's lower edge, the lit side of each moon turned to the sun, a moon crossing the
+// sun covering it, moons pale by day and a new moon all but gone, stars out at night; a ribbon of days slides past in the bottom
 // bar, stopping on today.
 
 /** RealmScreen's dial angle (foundryClockModel dialAngle): 0 = overhead, ±π/2 = the horizon, day stretched to sunrise–sunset. */
@@ -365,6 +366,16 @@ export function phaseOn(m, k, to) {
   if (cl > 0) { const d = Math.floor(k); return ((((n(m.phase0) * cl + d) % cl) + cl) % cl) / cl }
   return (((n(m?.phase) - (to - k) / 28) % 1) + 1) % 1
 }
+/** A moon's phase at a moment `t` (days, with the hour: day + 0–1), running smoothly between whole days so it never
+ *  jumps at midnight, yet exactly RealmScreen's whole-day phase at the hour `fEnd` of every day (the hour the card
+ *  lands on). `to` = today. Exported for tests. */
+export function phaseAt(m, t, to, fEnd) {
+  const cl = n(m?.cycle, 0)
+  if (cl > 0) return ((((n(m.phase0) * cl + (t - fEnd)) % cl) + cl) % cl) / cl
+  return (((n(m?.phase) - (to + fEnd - t) / 28) % 1) + 1) % 1
+}
+/** How much of a moon is lit (0 new … 1 full). */
+export const litOf = (ph) => (1 - Math.cos(2 * Math.PI * ph)) / 2
 /** The hour of the day (0–1) a clock is at. */
 export const dayFrac = (c) => { const h = Math.max(1, n(c?.hoursPerDay, 24)); const t = n(c?.worldTime) / 3600; return ((t % h) + h) % h / h }
 
@@ -472,28 +483,41 @@ function skyStrip(clock) {
     b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" class="pbf-moon-dark"/><path class="pbf-moon-lit" fill="${hex(m.color, "#d8d4c8")}"/></svg>`
     b.title = m.name || ""
     arc.append(b)
-    return { m, b, lit: b.querySelector(".pbf-moon-lit") }
+    return { m, b, lit: b.querySelector(".pbf-moon-lit"), svg: b.querySelector("svg") }
   })
   box.append(stars, arc)
+  // where an angle sits on the dome: x 0–1 across (east = left), y 0 overhead … 1 the horizon (more = below it)
+  const xyOf = (a) => [0.5 + 0.5 * Math.sin(a), 1 - Math.cos(a)]
   const place = (el$, a) => {
-    const up = Math.cos(a)
-    el$.style.left = `${(50 + 50 * Math.sin(a)).toFixed(2)}%`
-    el$.style.top = `${((1 - up) * 100).toFixed(2)}%`
-    el$.style.opacity = up > -0.05 ? "1" : "0"
+    const [x, y] = xyOf(a)
+    el$.style.left = `${(x * 100).toFixed(2)}%`
+    el$.style.top = `${(y * 100).toFixed(2)}%`
+    return [x, y]
   }
-  /** Draw the sky at hour `f` (0–1) of absolute day `k`; `to` = today. */
-  const draw = (f, k, to) => {
+  /** Draw the sky at the moment `t` (absolute days with the hour); `to` = today, `fEnd` = the hour it lands on. */
+  const draw = (t, to, fEnd) => {
     const light = clock.daylight || {}
+    const f = ((t % 1) + 1) % 1
     const sa = dialAngle(f, light)
-    place(sun, sa)
+    const [sx, sy] = place(sun, sa)
+    sun.style.opacity = Math.cos(sa) > -0.08 ? "1" : "0"
+    const sunUp = Math.max(0, Math.cos(sa))
     const night = Math.max(0, Math.min(1, (-Math.cos(sa) + 0.1) / 0.35))
     box.style.setProperty("--night", night.toFixed(3))
-    box.style.setProperty("--sunx", `${(50 + 50 * Math.sin(sa)).toFixed(1)}%`)
-    box.style.setProperty("--sunup", Math.max(0, Math.cos(sa)).toFixed(3))
+    box.style.setProperty("--sunx", `${(sx * 100).toFixed(1)}%`)
+    box.style.setProperty("--sunup", sunUp.toFixed(3))
+    const W = arc.clientWidth || 1, H = arc.clientHeight || 1
     for (const o of moons) {
-      const ph = phaseOn(o.m, k, to)
-      place(o.b, dialAngle(f - ph, light))
+      const ph = phaseAt(o.m, t, to, fEnd)
+      const ma = dialAngle(f - ph, light)
+      const [mx, my] = place(o.b, ma)
       o.lit.setAttribute("d", moonPath(12, 12, 11, ph))
+      // the lit side faces the sun, wherever it is (below the horizon too)
+      const turn = Math.atan2((sy - my) * H, (sx - mx) * W) * 180 / Math.PI + (ph < 0.5 ? 0 : 180)
+      o.svg.style.transform = `rotate(${turn.toFixed(1)}deg)`
+      // a thin new moon all but vanishes; any moon is pale while the sun is up; under the horizon = gone
+      const vis = Math.min(1, 0.2 + litOf(ph) * 1.6) * (1 - 0.5 * sunUp)
+      o.b.style.opacity = Math.cos(ma) > -0.08 ? vis.toFixed(3) : "0"
     }
   }
   return { box, draw }
@@ -580,17 +604,19 @@ export async function showFilm(clock, days = 1, { cal = null, sound = true, look
   for (const e of [rule, under]) e.style.opacity = "0"
   title.style.opacity = "0"
   // where the sky is at progress p (0–1): { f (hour), k (day), i (which label) }
+  // where the sky is at progress p (0–1): { t (the moment: days + hour), i (which day's label) }
   const skyAt = (p) => {
     if (dense) {
       const r = (to - N + fEnd) + N * p
       const k = Math.min(to, Math.floor(r + 1e-9))
-      return { f: r - Math.floor(r), k, i: k - (to - N) }
+      return { t: r, i: k - (to - N) }
     }
     const t = (flips.length - 1) * p, i = Math.floor(t), u = t - i
     const next = i < flips.length - 1 && fEnd + u >= 1
-    return { f: (fEnd + u) % 1, k: next ? flips[i + 1] : flips[i], i: next ? i + 1 : i }
+    // 16 picked days, one turn each: the hour runs smoothly, the day steps to each picked one
+    return { t: flips[i] + fEnd + u, i: next ? i + 1 : i }
   }
-  if (sky) sky.draw(fEnd, flips[0], to)
+  if (sky) sky.draw(flips[0] + fEnd, to, fEnd)
   await wait(swap ? 0.1 : 0.6)
   if (lifted) return done
   anim(title, [{ opacity: 0 }, { opacity: 1 }], { duration: 500 })
@@ -609,7 +635,7 @@ export async function showFilm(clock, days = 1, { cal = null, sound = true, look
         if (lifted || !root.isConnected) return res()
         const p = Math.min(1, (now - t0) / dur)
         const s = skyAt(ease(p))
-        sky.draw(s.f, s.k, to)
+        sky.draw(s.t, to, fEnd)
         if (s.i !== shown && s.i < labels.length - 1) {
           shown = s.i
           ticks.forEach((t, j) => t.classList.toggle("pbf-on", j === shown))
@@ -629,7 +655,7 @@ export async function showFilm(clock, days = 1, { cal = null, sound = true, look
     ticks.forEach((t, j) => t.classList.toggle("pbf-on", j === last))
     anim(track, [{ transform: track.style.transform }, { transform: `translateX(${xOf(last)}px)` }], { duration: 380, easing: "cubic-bezier(.3,.7,.3,1)" })
     track.style.transform = `translateX(${xOf(last)}px)`
-    sky.draw(fEnd, to, to)
+    sky.draw(to + fEnd, to, fEnd)
   }
   // today writes itself, left to right
   wd.textContent = finalLb.wd; date.textContent = finalLb.day
