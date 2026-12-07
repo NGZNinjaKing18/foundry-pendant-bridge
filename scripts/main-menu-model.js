@@ -940,7 +940,18 @@ export function lockAt(raw, date = new Date()) {
   const startDay = s < e || wc.min >= s ? wc.day : wc.day - 1              // the evening this window opened
   const now = wc.day * 1440 + wc.min
   const at = startDay * 1440 + u + (u < s ? 1440 : 0)                       // an unlock before the start time = after midnight
-  return { key: `${t.id}:${startDay}`, locked: now < at, unlockMin: u, minsLeft: Math.max(0, at - now), campaign: t.campaign, campaignName: t.campaignName, time: t.id }
+  const opensAt = Math.floor(date.getTime() / 60000) * 60000 + (at - now) * 60000   // the real moment it opens (ms), any zone
+  return { key: `${t.id}:${startDay}`, locked: now < at, unlockMin: u, minsLeft: Math.max(0, at - now), opensAt, campaign: t.campaign, campaignName: t.campaignName, time: t.id }
+}
+
+/** When a lock opens, on the VIEWER's own clock: "7:00 PM", or "Sat 2:00 AM" when that's another day for them.
+ *  `timeZone` only for tests; leave it out to use this browser's zone. */
+export function opensLabel(lk, now = new Date(), { locale, timeZone } = {}) {
+  if (!lk?.opensAt) return ''
+  const at = new Date(lk.opensAt)
+  const day = (d) => d.toLocaleDateString('en-CA', { timeZone })
+  const time = at.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone })
+  return day(at) === day(now) ? time : `${at.toLocaleDateString(locale, { weekday: 'short', timeZone })} ${time}`
 }
 
 /** "7:00 PM" for minutes after midnight. */

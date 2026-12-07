@@ -18,7 +18,7 @@
 // Model: scripts/main-menu-model.js (a copy of pendant-home src/shared/mainMenu.mjs).
 // ──────────────────────────────────────────────────────────────
 
-import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, textWords, textCss, GM_ONLY_ACTIONS, buttonDecoStyle, buttonDecoSides, textDecoStyle, startFrame, startReact, leaveMenu, startSounds, onlineRows, lockAt, clockLabel, buildSlides } from "./main-menu-model.js"
+import { normalizeMenus, menuAt, entryFrames, motionFrames, isVideo, startEffects, textWords, textCss, GM_ONLY_ACTIONS, buttonDecoStyle, buttonDecoSides, textDecoStyle, startFrame, startReact, leaveMenu, startSounds, onlineRows, lockAt, opensLabel, buildSlides } from "./main-menu-model.js"
 import { openCalendar } from "./calendar.js"
 import { askMenuStart, openCampaignById, campaignFor } from "./campaigns.js"
 import { openSoundLevels, level as audioLevel } from "./audio-calibrator.js"
@@ -73,7 +73,7 @@ async function run(btn) {
   switch (btn.action) {
     case "play": {
       if (lockNow?.locked && !game.user?.isGM) {
-        ui.notifications?.info(`The table opens at ${clockLabel(lockNow.unlockMin)}.`)
+        ui.notifications?.info(`The table opens at ${opensLabel(lockNow)}.`)
         return
       }
       if (leaving) return
@@ -309,7 +309,7 @@ function buttonsEl(b) {
       const line = document.createElement("div")
       line.className = "pbm-lockline"
       line.innerHTML = `<i class="fa-solid fa-lock"></i> <span></span>`
-      line.querySelector("span").textContent = `Opens at ${clockLabel(lockNow.unlockMin)}`
+      line.querySelector("span").textContent = `Opens at ${opensLabel(lockNow)}`
       nav.appendChild(line)
     }
   }
@@ -431,7 +431,7 @@ function draw(menu, c) {
     const b = document.createElement("button")
     b.type = "button"
     b.className = "pbm-lockbtn" + (lockNow.early ? " is-open" : "")
-    const label = lockNow.early ? `Opened early. Lock it again until ${clockLabel(lockNow.unlockMin)}` : `Locked until ${clockLabel(lockNow.unlockMin)}. Open Play for everyone now`
+    const label = lockNow.early ? `Opened early. Lock it again until ${opensLabel(lockNow)}` : `Locked until ${opensLabel(lockNow)}. Open Play for everyone now`
     b.title = label; b.setAttribute("aria-label", label)
     b.innerHTML = `<i class="fa-solid ${lockNow.early ? "fa-lock-open" : "fa-lock"}"></i>`
     b.style.zIndex = "2000"
