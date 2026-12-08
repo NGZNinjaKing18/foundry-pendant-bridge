@@ -77,6 +77,7 @@ export const STATUS_TEXT = {
   on: "",
   full: "Too many listeners",
   failed: "Couldn’t connect from this network — trying again",
+  elsewhere: "Playing in your other Foundry tab",
 }
 /** The row at the top of the music panel. */
 export function listenHtml({ on, status, vol }, esc) {
@@ -191,11 +192,38 @@ function retryLater() {
   retryT = setTimeout(() => { if (isOn() && realmLive()) start() }, RETRY_MS)
 }
 
+// ── one listening tab per browser ─────────────────────────────
+// The switch is per browser, so every open Foundry tab would get its own link and play the same music a moment
+// apart — a doubled, ringing sound. A Web Lock picks one tab; the others wait ("Playing in your other Foundry
+// tab") and take over when it closes or stops listening.
+const LOCK = `${MOD}.musicListen`
+let tabRelease = null, tabWaiting = null
+/** true = this tab plays; false = it waits for the lock (and starts when it gets it). No Web Locks → always this tab. */
+function holdTab() {
+  const locks = globalThis.navigator?.locks
+  if (!locks || tabRelease) return true
+  if (tabWaiting) { setStatus("elsewhere"); return false }
+  const ac = new AbortController()
+  tabWaiting = ac
+  setStatus("elsewhere")
+  locks.request(LOCK, { signal: ac.signal }, () => new Promise((release) => {
+    tabWaiting = null
+    tabRelease = release
+    if (isOn()) start(); else letTabGo()
+  })).catch(() => { /* aborted: switched off while waiting */ })
+  return false
+}
+function letTabGo() {
+  if (tabWaiting) { tabWaiting.abort(); tabWaiting = null }
+  if (tabRelease) { const r = tabRelease; tabRelease = null; r() }
+}
+
 /** Ask RealmScreen for a link (again). */
 export function start() {
   drop()
   if (!isOn()) { setStatus("off"); return }
   if (!realmLive()) { setStatus("idle"); return }
+  if (!holdTab()) return
   if (typeof RTCPeerConnection !== "function") { setStatus("failed"); return }
   peer = `${game.user?.id || "u"}.${Math.random().toString(36).slice(2, 10)}`
   setStatus("connecting")
@@ -282,7 +310,7 @@ export function onListenSocket(m) {
 export function setListening(on) {
   write(ON_KEY, on ? "1" : "0")
   if (on) start()
-  else { drop(); setStatus("off") }
+  else { drop(); letTabGo(); setStatus("off") }
   try { onChange() } catch { /* panel gone */ }
 }
 export function setListenVol(v) {

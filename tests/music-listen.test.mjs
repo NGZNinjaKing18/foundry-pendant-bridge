@@ -30,6 +30,8 @@ globalThis.RTCPeerConnection = class {
 let played = 0
 globalThis.Audio = class { constructor() { this.paused = true; this.volume = 1 } play() { played++; this.paused = false; return Promise.resolve() } pause() { this.paused = true } }
 globalThis.MediaStream = class { constructor(t) { this.tracks = t } }
+// no Web Locks unless a test brings them (newer Node has its own navigator.locks)
+Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true, writable: true })
 
 const live = await import("../scripts/live.js")
 const L = await import("../scripts/music-listen.js")
@@ -159,4 +161,24 @@ test("with Web Audio it plays through a gain (so it can pass full); the element 
   assert.ok(gains[0].gain.value > 1, "boosted past full: " + gains[0].gain.value)
   L.setListening(false)
   delete globalThis.AudioContext
+})
+
+test("only one tab per browser plays it: a second tab waits and takes over when the first stops", async () => {
+  // a stand-in Web Locks: one holder, the rest queue
+  let holder = null; const queue = []
+  const grant = () => { if (holder || !queue.length) return; const q = queue.shift(); if (q.signal?.aborted) return grant(); holder = q; Promise.resolve(q.cb()).then(() => { holder = null; grant() }) }
+  globalThis.navigator = { locks: { request(name, opts, cb) { return new Promise((res, rej) => { const q = { cb, signal: opts.signal }; opts.signal?.addEventListener?.("abort", () => { const i = queue.indexOf(q); if (i >= 0) { queue.splice(i, 1); rej(new Error("aborted")) } }); queue.push(q); grant(); res() }) } } }
+  live.setLinked(true)
+  const before = sent.filter(m => m.kind === "hello").length
+  holder = { cb() {} }                                    // another tab already holds it
+  L.setListening(true)
+  await tick()
+  assert.equal(L.listenState().status, "elsewhere")
+  assert.equal(sent.filter(m => m.kind === "hello").length, before, "no second link")
+  assert.match(L.listenHtml(L.listenState(), (s) => s), /other Foundry tab/)
+  holder = null; grant()                                  // the other tab closed
+  await tick(); await tick()
+  assert.equal(sent.filter(m => m.kind === "hello").length, before + 1, "this tab takes over")
+  L.setListening(false)
+  globalThis.navigator = {}
 })
