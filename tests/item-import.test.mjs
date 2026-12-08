@@ -1,7 +1,7 @@
 // scripts/item-import-model.js — which dnd5e items come in, and where they go.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isMundane, categoryFor, pickOne, isModernPack } from "../scripts/item-import-model.js"
+import { isMundane, categoryFor, pickOne, isModernPack, isGearPack } from "../scripts/item-import-model.js"
 
 test("only physical, non-magical items", () => {
   assert.equal(isMundane({ type: "weapon", system: { properties: ["ver"], rarity: "" } }), true)
@@ -9,6 +9,7 @@ test("only physical, non-magical items", () => {
   assert.equal(isMundane({ type: "consumable", system: { rarity: "common" } }), false)
   assert.equal(isMundane({ type: "equipment", system: { attunement: "required" } }), false)
   assert.equal(isMundane({ type: "spell", system: {} }), false)
+  assert.equal(isMundane({ type: "weapon", system: { type: { value: "natural" } } }), false)
 })
 
 test("categories match RealmScreen's", () => {
@@ -25,4 +26,5 @@ test("the same item from both rule sets comes in once — the world's set wins",
   assert.deepEqual(pickOne(c, false).map(x => x.uuid).sort(), ["old", "r"])
   assert.equal(isModernPack({ id: "dnd5e.equipment24" }), true)
   assert.equal(isModernPack({ id: "dnd5e.items", label: "Items (SRD)" }), false)
+  assert.deepEqual(["dnd5e.items", "dnd5e.tradegoods", "dnd5e.equipment24", "dnd5e.monsterfeatures", "dnd5e.spells24", "dnd5e.classfeatures", "dnd5e.origins24"].filter(id => isGearPack({ id })), ["dnd5e.items", "dnd5e.tradegoods", "dnd5e.equipment24"])
 })

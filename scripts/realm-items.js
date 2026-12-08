@@ -11,7 +11,7 @@
 //     sub-folder per RealmScreen category (item-import-model.js).
 // ──────────────────────────────────────────────────────────────
 
-import { isMundane, categoryFor, pickOne, isModernPack, CATEGORY_LABEL } from "./item-import-model.js"
+import { isMundane, categoryFor, pickOne, isModernPack, isGearPack, CATEGORY_LABEL } from "./item-import-model.js"
 
 const MOD = "pendant-bridge"
 const D20 = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2 20.6 7.1v9.8L12 21.8 3.4 16.9V7.1Z M12 2.2 7.4 9.9h9.2Z M7.4 9.9 3.4 16.9 M16.6 9.9 20.6 16.9 M7.4 9.9 12 21.8 16.6 9.9"/></svg>`
@@ -121,7 +121,7 @@ export async function importCoreItems({ dryRun = false } = {}) {
   if (game.system?.id !== "dnd5e") throw new Error("This world isn't dnd5e")
   let modern = true
   try { modern = game.settings.get("dnd5e", "rulesVersion") !== "legacy" } catch { /* older dnd5e */ }
-  const packs = [...game.packs].filter(p => p.documentName === "Item" && p.metadata?.packageType === "system" && (p.metadata?.packageName || p.metadata?.system) === "dnd5e")
+  const packs = [...game.packs].filter(p => p.documentName === "Item" && p.metadata?.packageType === "system" && (p.metadata?.packageName || p.metadata?.system) === "dnd5e" && isGearPack({ id: p.collection, label: p.metadata?.label }))
   const cands = []
   for (const p of packs) {
     const idx = await p.getIndex({ fields: ["system.properties", "system.rarity", "system.attunement", "system.type.value"] })

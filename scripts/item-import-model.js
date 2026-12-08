@@ -22,6 +22,7 @@ export function isMundane(d) {
   if (!d || !PHYSICAL.includes(d.type)) return false
   const s = d.system || {}
   if (propsOf(d).includes("mgc")) return false
+  if (d.type === "weapon" && ["natural", "improv"].includes(s.type?.value)) return false   // claws, bites, chair legs
   if (s.rarity && s.rarity !== "") return false
   if (s.attunement && s.attunement !== "" && s.attunement !== 0) return false
   return true
@@ -47,6 +48,9 @@ export function categoryFor(d) {
   }
   return "custom"
 }
+
+/** Packs that hold gear — not spells, classes, feats, origins or monster features. */
+export const isGearPack = (pack) => !/spell|class|feat|race|origin|background|monster|subclass|rule/i.test(`${pack?.id || ""} ${pack?.label || ""}`)
 
 /** Is this pack the 2024 ("modern") set? */
 export const isModernPack = (pack) => /24|2024|srd-?5\.2|modern/i.test(`${pack?.id || ""} ${pack?.label || ""}`)
