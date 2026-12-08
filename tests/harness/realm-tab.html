@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Realm Screen tab — harness</title>
+<!-- Dev harness (not loaded by Foundry): the REAL scripts/profiles.js + scripts/realm-tab-map.js drawn in a
+     sidebar-sized box with a tiny stand-in Foundry. Serve the Downloads folder (launch.json "campaign-page-harness",
+     :5791) and open /foundry-pendant-bridge/tests/harness/realm-tab.html -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="../../styles/pendant-bridge.css">
+<link rel="stylesheet" href="../../styles/profiles.css">
+<style>
+  :root { --color-text-primary: #e8dfd0; --color-text-secondary: #a79f93; --color-text-subtle: #8a8378; --color-text-emphatic: #fff6e6;
+    --color-border: #4a4440; --color-warm-2: #e08a3c; --font-size-11: 11px; --font-size-12: 12px; --font-size-13: 13px; --font-size-14: 14px; }
+  body { margin: 0; background: #1c1a1e; color: var(--color-text-primary); font: 14px/1.3 Signika, "Segoe UI", sans-serif; display: flex; gap: 24px; padding: 16px; }
+  #side { width: 300px; height: 860px; background: #141215e6; border: 1px solid #333; display: flex; flex-direction: column; }
+  .flexcol { display: flex; flex-direction: column; }
+  button { font: inherit; cursor: pointer; }
+  input[type=range] { accent-color: #e08a3c; }
+  #log { font: 12px monospace; color: #f88; }
+</style>
+<section id="side" class="pb-prof pb-rs flexcol"></section>
+<pre id="log"></pre>
+<script type="module">
+const log = (m) => { document.getElementById('log').textContent += m + '\n' }
+window.onerror = (m) => log('ERROR ' + m)
+const hooks = {}
+globalThis.Hooks = {
+  on: (n, f) => { (hooks[n] ||= []).push(f) }, once: (n, f) => { (hooks[n] ||= []).push(f) },
+  callAll: (n, ...a) => { for (const f of hooks[n] || []) f(...a) }, call: (n, ...a) => { for (const f of hooks[n] || []) f(...a) },
+}
+const store = { 'pendant-bridge.realmSky': 'off', 'pendant-bridge.townCards': 'all', 'pendant-bridge.realmNest': 'all', 'pendant-bridge.realmNameScale': 0.95, 'pendant-bridge.realmNameGap': 3, 'pendant-bridge.realmNationScale': 1.8, 'pendant-bridge.doorSize': 0.9, 'pendant-bridge.doorLock': 18 }
+const regs = {}
+globalThis.game = {
+  user: { id: 'gm', isGM: true }, userId: 'gm', users: { get: () => ({ isGM: true }), some: () => true },
+  socket: { on() {}, emit() {} },
+  settings: {
+    register: (m, k, o) => { regs[`${m}.${k}`] = o },
+    get: (m, k) => { const id = `${m}.${k}`; return id in store ? store[id] : regs[id]?.default },
+    set: async (m, k, v) => { const id = `${m}.${k}`; store[id] = v; regs[id]?.onChange?.(v); Hooks.callAll('updateSetting', { key: id, value: v }); return v },
+  },
+}
+globalThis.ui = { notifications: { info: (m) => log('info: ' + m), warn: (m) => log('warn: ' + m) } }
+globalThis.foundry = { data: { operators: null }, applications: { api: {} } }
+globalThis.CONFIG = { ui: {} }
+const flags = { 'pendant-bridge': { mapViews: { views: [{ id: 'v1', name: 'Political' }, { id: 'v2', name: 'Travel routes' }], current: 'all' }, realm: { items: {
+  n1: { kind: 'nation', id: 'n1', name: 'Ostmark', labels: [{ text: 'Ostmark' }], views: ['v1'], nameScale: 1.4 },
+  n2: { kind: 'nation', id: 'n2', name: 'Cozahlel', labels: [{ text: 'Cozahlel' }], views: ['v1'] },
+  t1: { kind: 'settlement', id: 't1', name: 'Fords Watch', views: ['v1', 'v2'] },
+  r1: { kind: 'road', id: 'r1', name: 'Coast road', views: ['v2'] } } } } }
+const scene = { id: 's1', name: 'Fords Watch', flags, notes: [], tiles: [], drawings: [], getFlag: (m, k) => flags[m]?.[k], setFlag: async (m, k, v) => { flags[m][k] = v; Hooks.callAll('updateScene', scene, { flags: { [m]: { [k]: v } } }) }, update: async () => {} }
+globalThis.canvas = { scene, ready: true }
+game.scenes = { viewed: scene, get: () => scene }
+
+const prof = await import('../../scripts/profiles.js')
+await import('../../scripts/realm-tab-map.js')
+for (const f of hooks.init || []) { try { f() } catch (e) { log('init ' + e.message) } }
+const side = document.getElementById('side')
+function draw() {
+  const old = side.querySelector('.pb-rs-body'), top = old?.scrollTop || 0
+  side.innerHTML = prof._test.tabHtml()
+  const body = side.querySelector('.pb-rs-body')
+  if (body) body.scrollTop = top
+  if (prof._test.state.sub === 'map') window.__wire?.(body)
+}
+ui.realmprofiles = { rendered: true, render: draw }
+const map = await import('../../scripts/realm-tab-map.js')
+window.__wire = map.wireMapPage
+side.addEventListener('click', (e) => { const t = e.target.closest('[data-action=sub]'); if (t) prof._test.setSub(t.dataset.sub) })
+draw()
+window.__prof = prof
+</script>

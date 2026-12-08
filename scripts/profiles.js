@@ -1,7 +1,11 @@
 // ──────────────────────────────────────────────────────────────
-// Character Profiles — a GM-only sidebar tab, live from RealmScreen.
+// Realm Screen — a GM-only sidebar tab (was "Character Profiles"; renamed + split 2026-12-08, the user's sketch).
 //
-// A search box, then one row per character: their Cover · name · a send arrow. Send does what the
+// Three switches along the top: Map · Characters · TBD (a slot kept for later).
+//   Map         scripts/realm-tab-map.js draws it (Views + Resync, the Map views category) through setMapPage().
+//   Characters  the Character Profiles list, live from RealmScreen (below).
+//
+// Characters: a search box, then one row per character: their Cover · name · a send arrow. Send does what the
 // RealmScreen Character Profiles bar's send does (Discord art channel / Foundry chat / the Command Center
 // stage — by that tool's own switches). Nothing is kept in Foundry: the list and the little Cover squares
 // are asked for while the tab is open and live only in this window's memory.
@@ -15,7 +19,7 @@
 //           { t: "profiles.ans", to, qid, body }          → back to the asker
 //
 // Native: an AbstractSidebarTab (V13+) with Foundry's own search input, CSS variables and icons;
-// styles are scoped under `.pb-prof` (styles/profiles.css). Pop it out with a right-click, as any tab.
+// styles are scoped under `.pb-prof` / `.pb-rs` (styles/profiles.css). Pop it out with a right-click, as any tab.
 // ──────────────────────────────────────────────────────────────
 
 import { realmLive, linkedHere } from "./live.js"
@@ -23,7 +27,8 @@ import { realmLive, linkedHere } from "./live.js"
 const MOD = "pendant-bridge"
 const CHANNEL = `module.${MOD}`
 const TAB = "realmprofiles"
-const ICON = "fa-solid fa-id-badge"
+const ICON = "pb-dm-screen"               // styles/pendant-bridge.css: the DM-screen silhouette, like the scene control
+const TITLE = "Realm Screen"
 const ASK_MS = 20000
 const SEND_MS = 90000
 const BATCH = 40
@@ -104,8 +109,23 @@ Hooks.once("ready", () => {
   } catch { /* no socket */ }
 })
 
-// ── the tab's state (this window only, never saved) ───────────
-const state = { rows: null, loading: false, error: "", query: "", thumbs: new Map(), sending: new Set(), gen: 0 }
+// ── the tab's state (this window only, never saved; the picked switch is kept per browser) ──
+const SUBS = [["map", "Map", "fa-solid fa-map"], ["chars", "Characters", "fa-solid fa-id-badge"], ["tbd", "TBD", "fa-solid fa-ellipsis"]]
+const SUB_KEY = `${MOD}.rs-sub`
+function savedSub() { try { const v = globalThis.localStorage?.getItem(SUB_KEY); return SUBS.some(([k]) => k === v) && v !== "tbd" ? v : "map" } catch { return "map" } }
+const state = { sub: savedSub(), rows: null, loading: false, error: "", query: "", thumbs: new Map(), sending: new Set(), gen: 0 }
+function setSub(sub) {
+  if (!SUBS.some(([k]) => k === sub) || sub === "tbd") return
+  state.sub = sub
+  try { globalThis.localStorage?.setItem(SUB_KEY, sub) } catch { /* private mode */ }
+  if (sub === "chars" && !state.rows && !state.loading && realmLive()) load(); else redraw()
+}
+
+// The Map page comes from realm-tab-map.js (kept apart so this file stays free of the canvas code).
+let mapPage = null
+export function setMapPage(p) { mapPage = p && typeof p.html === "function" ? p : null; redraw() }
+/** Draw the tab again (only if `sub` is the page showing, when given). */
+export function redrawRealmTab(sub) { if (!sub || state.sub === sub) redraw() }
 
 async function load() {
   if (state.loading) return
@@ -178,19 +198,30 @@ function listHtml() {
   const shown = filterRows(state.rows, state.query)
   return `<ol class="pb-prof-list">${shown.map(rowHtml).join("")}</ol>${shown.length ? "" : `<p class="pb-prof-empty hint">No one matches.</p>`}`
 }
-function tabHtml() {
+function subsHtml() {
+  return `<nav class="pb-rs-subs" role="tablist" aria-label="${TITLE}">${SUBS.map(([k, label, icon]) => {
+    const on = state.sub === k, soon = k === "tbd"
+    return `<button type="button" role="tab" class="pb-rs-subtab${on ? " active" : ""}" data-action="sub" data-sub="${k}" aria-selected="${on}" ${soon ? 'disabled data-tooltip="Coming later"' : ""}><i class="${icon}"></i><span>${label}</span></button>`
+  }).join("")}</nav>`
+}
+function charsHtml() {
   const off = !realmLive()
   return `
     <header class="pb-prof-head">
       <search><input type="search" name="search" value="${esc(state.query)}" placeholder="Search characters" autocomplete="off" ${off ? "disabled" : ""}></search>
       <button type="button" class="icon fa-solid fa-arrows-rotate" data-action="refresh" data-tooltip="Refresh" aria-label="Refresh" ${off ? "disabled" : ""}></button>
     </header>
-    <div class="pb-prof-body">${listHtml()}</div>`
+    <div class="pb-prof-body pb-rs-body">${listHtml()}</div>`
+}
+function tabHtml() {
+  const page = state.sub === "chars" ? charsHtml()
+    : `<div class="pb-rs-body pb-rs-map">${mapPage ? mapPage.html() : `<p class="pb-prof-empty hint">Loading…</p>`}</div>`
+  return `${subsHtml()}${page}`
 }
 
 // ── in-place paints (no full render: the search box keeps its focus) ──
 const roots = () => {
-  const t = ui?.[TAB]
+  const t = globalThis.ui?.[TAB]
   return [t?.element, t?.popout?.element].filter(Boolean).map(el => (el instanceof HTMLElement ? el : el[0])).filter(Boolean)
 }
 function paintThumb(id) {
@@ -223,9 +254,10 @@ function makeTab() {
   TabClass = class RealmProfilesTab extends Abs {
     static tabName = TAB
     static DEFAULT_OPTIONS = {
-      classes: ["pb-prof", "flexcol"],
-      window: { title: "Character Profiles", icon: ICON },
+      classes: ["pb-prof", "pb-rs", "flexcol"],
+      window: { title: TITLE, icon: ICON },
       actions: {
+        sub: function (ev, t) { setSub(t.dataset.sub) },
         send: function (ev, t) { sendRow(t.dataset.id) },
         refresh: function () { state.thumbs.clear(); state.rows = null; state.gen++; state.loading = false; load() },
       },
@@ -234,7 +266,13 @@ function makeTab() {
     _replaceHTML(result, content) {
       const had = content.querySelector?.("input[name=search]")
       const focused = had && document.activeElement === had
+      // Keep the page where it was scrolled to (the Map page draws again on every change).
+      const oldBody = content.querySelector?.(".pb-rs-body")
+      const top = oldBody && oldBody.classList.contains("pb-rs-map") === (state.sub !== "chars") ? oldBody.scrollTop : 0
       content.replaceChildren(result)
+      const body = content.querySelector(".pb-rs-body")
+      if (body && top) body.scrollTop = top
+      if (state.sub !== "chars") { if (body && mapPage?.wire) { try { mapPage.wire(body) } catch (e) { console.warn("[pendant-bridge] Realm Screen map page", e) } } return }
       const input = content.querySelector("input[name=search]")
       if (!input) return
       input.addEventListener("input", () => { state.query = input.value; paintList() })
@@ -242,7 +280,7 @@ function makeTab() {
     }
     _onRender(context, options) {
       super._onRender?.(context, options)
-      if (!state.rows && !state.loading && !state.error && realmLive() && shown(this)) load()
+      if (state.sub === "chars" && !state.rows && !state.loading && !state.error && realmLive() && shown(this)) load()
     }
   }
   return TabClass
@@ -250,13 +288,13 @@ function makeTab() {
 
 // Drawn where the GM can see it: the open tab, or its pop-out (asks wait until then).
 const shown = (app) => !!app && (app.isPopout || app.options?.popOut === true || (app.active ?? true))
-const anyShown = () => { const t = ui?.[TAB]; return !!((t?.rendered && shown(t)) || t?.popout?.rendered) }
+const anyShown = () => { const t = globalThis.ui?.[TAB]; return !!((t?.rendered && shown(t)) || t?.popout?.rendered) }
 
 let drawT = 0
 function redraw() {
   clearTimeout(drawT)
   drawT = setTimeout(() => {
-    const t = ui?.[TAB]
+    const t = globalThis.ui?.[TAB]
     if (t?.rendered) t.render()
     if (t?.popout?.rendered) t.popout.render()
   }, 30)
@@ -278,7 +316,7 @@ Hooks.once("init", () => {
   const C = makeTab()
   if (!S || !C || !S.TABS || S.TABS[TAB]) return
   // After the Actors tab, like Foundry's own document tabs (right-click pops it out).
-  const conf = { tooltip: "Character Profiles", icon: ICON, gmOnly: true }
+  const conf = { tooltip: TITLE, icon: ICON, gmOnly: true }
   const next = {}
   for (const [k, v] of Object.entries(S.TABS)) { next[k] = v; if (k === "actors") next[TAB] = conf }
   if (!next[TAB]) next[TAB] = conf
@@ -289,14 +327,15 @@ Hooks.once("init", () => {
 Hooks.on("pendantBridgeLive", (live) => {
   state.gen++; state.loading = false; state.error = ""
   if (!live) { state.rows = null; state.sending.clear() }
-  if (live && anyShown()) { state.rows = null; load() } else redraw()
+  if (live && anyShown() && state.sub === "chars") { state.rows = null; load() } else { if (live) state.rows = null; redraw() }
 })
 // Opening the tab fetches the list again (new characters show up; the Cover squares already here stay).
 Hooks.on("changeSidebarTab", (app) => {
-  if ((app?.tabName ?? app?.constructor?.tabName) !== TAB || !realmLive()) return
+  if ((app?.tabName ?? app?.constructor?.tabName) !== TAB) return
+  if (state.sub !== "chars" || !realmLive()) { redraw(); return }
   state.gen++; state.loading = false; state.error = ""
   load()
 })
 
 // For a render harness / tests outside Foundry (no effect in Foundry).
-export const _test = { tabHtml, listHtml, rowHtml, state, makeTab, ask, gmAtInit }
+export const _test = { tabHtml, listHtml, rowHtml, state, makeTab, ask, gmAtInit, setSub }

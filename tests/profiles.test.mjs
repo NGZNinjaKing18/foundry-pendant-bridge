@@ -55,6 +55,7 @@ test("Cover squares: only rows with a Cover, none already here, in batches", () 
 })
 
 test("not connected: a quiet line, no list", () => {
+  prof._test.setSub("chars")
   assert.match(prof._test.listHtml(), /RealmScreen isn’t connected/)
   assert.match(prof._test.tabHtml(), /disabled/)
 })
@@ -95,4 +96,17 @@ test("a player never asks", async () => {
   game.user = { id: "player2", isGM: false }
   await assert.rejects(prof._test.ask("list"), /GM only/)
   game.user = was
+})
+
+test("Realm Screen: Map · Characters · TBD along the top; TBD can't be picked; Map draws the page it was given", () => {
+  const html = prof._test.tabHtml()
+  for (const w of ["Map", "Characters", "TBD"]) assert.match(html, new RegExp(`<span>${w}</span>`))
+  prof._test.setSub("tbd")
+  assert.equal(prof._test.state.sub, "chars", "TBD is a slot for later")
+  prof.setMapPage({ html: () => "<p>MAP PAGE</p>", wire() {} })
+  prof._test.setSub("map")
+  assert.match(prof._test.tabHtml(), /MAP PAGE/)
+  assert.doesNotMatch(prof._test.tabHtml(), /Search characters/)
+  prof._test.setSub("chars")
+  assert.match(prof._test.tabHtml(), /Search characters/)
 })

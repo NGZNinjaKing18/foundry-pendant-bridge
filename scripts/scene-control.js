@@ -3,9 +3,11 @@
 //
 // While RealmScreen is connected (live.js), every user gets one more control
 // set under Foundry's own (Tokens, Drawings, …), drawn as a DM screen. Its
-// tools are RealmScreen's player tools: "Plan a trip" (the GM's switch — scripts/trips.js) + "Resync" (GM),
+// tools are RealmScreen's player tools: "Plan a trip" (the GM's switch — scripts/trips.js),
 // "Theorize a trip" (everyone — scripts/theorize.js),
-// "Campaigns" (scripts/campaigns.js), "Scene door" + "Show scene doors" (GM, scripts/scene-doors.js) and "Views" (scripts/my-view.js, the eye). Not connected = the control isn't there at all.
+// "Campaigns" (scripts/campaigns.js), "Scene door" + "Show scene doors" (GM, scripts/scene-doors.js) and "Views" (scripts/my-view.js, the eye — players only). Not connected = the control isn't there at all.
+// The GM's Resync, Views and Map views live in the Realm Screen sidebar tab › Map since 2026-12-08
+// (scripts/realm-tab-map.js, loaded from here).
 //
 // Native-first: added through `getSceneControlButtons`, re-prepared with
 // `ui.controls.render({ reset: true })` when the link comes or goes.
@@ -13,9 +15,10 @@
 
 import { realmLive } from "./live.js"
 import { openCampaigns } from "./campaigns.js"
-import { openMapViews, openSentList } from "./mapviews-ui.js"
+import { openSentList } from "./mapviews-ui.js"
 import { openMyView } from "./my-view.js"
-import { planTripsOn, setPlanTrips, resync } from "./trips.js"
+import { planTripsOn, setPlanTrips } from "./trips.js"
+import {} from "./realm-tab-map.js"      // the GM's Realm Screen tab › Map (Views, Resync, Map views)
 import { theorizeOn, setTheorize } from "./theorize.js"
 import { setPlacing, doorsShown, setDoorsShown } from "./scene-doors.js"
 
@@ -42,15 +45,6 @@ export function realmControl() {
         visible: !!game.user?.isGM,
         onChange: (_event, active) => { setPlanTrips(!!active) },
       },
-      resync: {
-        name: "resync",
-        order: 0.5,
-        title: "Resync — put everyone back where RealmScreen has them",
-        icon: "fa-solid fa-arrows-rotate",
-        button: true,
-        visible: !!game.user?.isGM,
-        onChange: () => { resync(); ui.notifications?.info("Putting everyone back where RealmScreen has them.") },
-      },
       // Everyone's (scripts/theorize.js): draw a possible route from a token you control, RealmScreen prices it.
       theorize: {
         name: "theorize",
@@ -69,24 +63,16 @@ export function realmControl() {
         button: true,
         onChange: () => { openCampaigns() },   // scripts/campaigns.js
       },
-      // Everyone's own: a column of switches for the grid, nation borders and roads (scripts/my-view.js).
+      // Players' own: a column of switches for the grid, nation borders and roads (scripts/my-view.js).
+      // The GM's are in the Realm Screen tab › Map.
       views: {
         name: "views",
         order: 2,
         title: "Views",
         icon: "fa-solid fa-eye",
         button: true,
+        visible: !game.user?.isGM,
         onChange: (event) => { openMyView(event) },
-      },
-      // The GM's: which of the World Map views players see, and what RealmScreen sent (scripts/mapviews-ui.js).
-      mapViews: {
-        name: "mapViews",
-        order: 3,
-        title: "Map views",
-        icon: "fa-solid fa-layer-group",
-        button: true,
-        visible: !!game.user?.isGM,
-        onChange: () => { openMapViews() },
       },
       // The GM's scene doors (scripts/scene-doors.js): signs only the GM sees, each leading to another scene.
       sceneDoor: {
