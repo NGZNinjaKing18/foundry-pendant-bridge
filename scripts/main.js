@@ -696,6 +696,34 @@ function sceneBg(scene) {
  * `scene.dimensions` is a computed getter (v11+) that returns exactly
  * this. We fall back to a manual padding calc if it's unavailable.
  */
+// The map editor's view of a token: where it is, and what it sees and lights (See it as, Play mode).
+function sceneEditToken(t) {
+  const a = t.actor
+  let owners = []
+  try { owners = game.users.filter(u => !u.isGM && a?.testUserPermission(u, "OWNER")).map(u => u.name) } catch {}
+  const sight = t.sight || {}, light = t.light || {}
+  return {
+    _id: t.id, name: t.name || "", x: t.x, y: t.y, width: t.width, height: t.height, level: t.level ?? null, elevation: t.elevation ?? 0,
+    rotation: t.rotation || 0, hidden: !!t.hidden, src: resolveImg(t.texture?.src || ""),
+    actorId: t.actorId || null, disposition: t.disposition ?? 0, playerOwned: !!a?.hasPlayerOwner, owners,
+    sight: { enabled: !!sight.enabled, range: Number(sight.range) || 0, angle: sight.angle ?? 360, visionMode: sight.visionMode || "basic" },
+    light: { dim: Number(light.dim) || 0, bright: Number(light.bright) || 0, color: light.color ? String(light.color) : null, alpha: light.alpha ?? 0.5, negative: !!light.negative },
+  }
+}
+// Foundry v14 floors (Levels): name, height range, each floor's own map picture.
+function sceneLevels(scene) {
+  if (!scene.levels) return []
+  return [...scene.levels].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || (a.elevation?.bottom ?? 0) - (b.elevation?.bottom ?? 0)).map(l => ({
+    _id: l.id, name: l.name, sort: l.sort ?? 0, bottom: l.elevation?.bottom ?? null, top: l.elevation?.top ?? null,
+    background: resolveImg(l.background?.src || "") || null, foreground: resolveImg(l.foreground?.src || "") || null,
+  }))
+}
+// Scene-wide light: on when enabled and the scene's darkness is within its range.
+function sceneGlobalLight(scene) {
+  const g = scene.environment?.globalLight
+  return { enabled: !!g?.enabled, max: g?.darkness?.max ?? 1, min: g?.darkness?.min ?? 0 }
+}
+
 function sceneDimensions(scene) {
   try {
     const d = scene.dimensions
@@ -1525,6 +1553,27 @@ async function pbUseItem(item, msg) {
 // ──────────────────────────────────────────────────────────────
 
 const SORT_TYPES = ["Actor", "Scene"]
+// Folder kinds the RealmScreen Foundry pages edit (folder.update / delete / export / ownership).
+const DIR_TYPES = ["Actor", "Scene", "Item"]
+
+// A world item as the RealmScreen Items page lists it (the editor reads the whole thing with doc.get).
+function itemCard(it) {
+  const sys = it.system || {}
+  let props = []
+  try { props = [...(sys.properties || [])] } catch {}
+  let tags = []
+  try { tags = it.getFlag(MOD, "tags") || [] } catch {}
+  let durability = null
+  try { durability = it.getFlag(MOD, "durability") || null } catch {}
+  return {
+    id: it.id, name: it.name, type: it.type, folder: it.folder?.id || null, sort: it.sort ?? 0,
+    img: resolveImg(it.img), subtype: sys.type?.value || null, baseItem: sys.type?.baseItem || null,
+    rarity: sys.rarity || null, magic: props.includes("mgc"), attunement: sys.attunement || null,
+    price: sys.price ? { value: sys.price.value ?? 0, denomination: sys.price.denomination || "gp" } : null,
+    weight: sys.weight ? (typeof sys.weight === "object" ? sys.weight.value : sys.weight) : null,
+    quantity: sys.quantity ?? null, props, tags, durability, activities: Object.keys(sys.activities || {}).length, effects: it.effects?.size || 0,
+  }
+}
 
 function sortInventory() {
   const folders = game.folders
@@ -3597,8 +3646,10 @@ async function handleCommand(msg) {
         darkness: scene.environment?.darknessLevel ?? scene.darkness ?? 0,
         walls: raw(scene.walls), lights: raw(scene.lights), sounds: raw(scene.sounds), regions: raw(scene.regions),
         drawings: raw(scene.drawings), notes: raw(scene.notes), tiles: raw(scene.tiles),
-        tokens: scene.tokens.map(t => ({ _id: t.id, name: t.name || "", x: t.x, y: t.y, width: t.width, height: t.height,
-          rotation: t.rotation || 0, hidden: !!t.hidden, src: resolveImg(t.texture?.src || "") })),
+        tokens: scene.tokens.map(sceneEditToken),
+        active: !!scene.active, globalLight: sceneGlobalLight(scene),
+        levels: sceneLevels(scene), initialLevel: scene.initialLevel?.id ?? scene._source?.initialLevel ?? null,
+        picture: { width: scene.width, height: scene.height, shiftX: scene.shiftX || 0, shiftY: scene.shiftY || 0, padding: scene.padding ?? 0 },
         lightAnimations: label(CONFIG.Canvas?.lightAnimations), darknessAnimations: label(CONFIG.Canvas?.darknessAnimations),
       })
     }
@@ -3606,12 +3657,34 @@ async function handleCommand(msg) {
     // Creates keep a given _id (the editor's Undo of a delete brings the same document back).
     case "scene.docs.apply": {
       if (!game.user?.isGM) throw new Error("Only the GM can edit maps")
-      const KINDS = ["Wall", "AmbientLight", "AmbientSound", "Region", "Drawing", "Note", "Tile"]
+      const KINDS = ["Wall", "AmbientLight", "AmbientSound", "Region", "Drawing", "Note", "Tile", "Token"]
       const scene = game.scenes.get(msg.sceneId)
       if (!scene) throw new Error("Scene not found: " + msg.sceneId)
       const kind = String(msg.kind || "")
       if (!KINDS.includes(kind)) throw new Error("Can't edit " + kind)
       const out = { type: "scene.docs.applied", sceneId: scene.id, kind, created: [], updated: 0, deleted: 0 }
+      // Tokens: the editor's own token shape — moves / hide / floor only; made from an actor, or restored whole (Undo).
+      if (kind === "Token") {
+        const out2 = { type: "scene.docs.applied", sceneId: scene.id, kind, created: [], updated: 0, deleted: [] }
+        const del2 = (msg.delete || []).filter(id => scene.tokens.get(id))
+        if (del2.length) { out2.deleted = del2.map(id => scene.tokens.get(id).toObject()); await scene.deleteEmbeddedDocuments("Token", del2) }
+        const ups = (msg.update || []).filter(u => scene.tokens.get(u._id)).map(u => {
+          const o = { _id: u._id }
+          for (const k of ["x", "y", "hidden", "elevation", "level", "rotation"]) if (k in u) o[k] = u[k]
+          return o
+        })
+        if (ups.length) { await scene.updateEmbeddedDocuments("Token", ups); out2.updated = ups.length }
+        const make = []
+        for (const c of msg.create || []) {
+          if (c.raw) { make.push({ ...c.raw, _id: c._id || c.raw._id }); continue }
+          const a = game.actors.get(c.actorId)
+          if (!a) continue
+          const td = await a.getTokenDocument({ x: c.x, y: c.y, hidden: !!c.hidden, ...(c.level ? { level: c.level } : {}) })
+          make.push({ ...td.toObject(), _id: c._id })
+        }
+        if (make.length) out2.created = (await scene.createEmbeddedDocuments("Token", make, { keepId: true })).map(sceneEditToken)
+        return bridge.reply(msg.reqId, out2)
+      }
       const del = (msg.delete || []).filter(id => scene.getEmbeddedDocument(kind, id))
       if (del.length) { await scene.deleteEmbeddedDocuments(kind, del); out.deleted = del.length }
       if (msg.update?.length) { const u = await scene.updateEmbeddedDocuments(kind, msg.update, { animate: false }); out.updated = u.length }
@@ -3621,6 +3694,92 @@ async function handleCommand(msg) {
         out.created = made.map(d => d.toObject())
       }
       return bridge.reply(msg.reqId, out)
+    }
+    // scene.level: { sceneId, op: 'create' | 'update', id?, name?, src?, bottom?, top? } — a floor (Foundry v14 Level).
+    case "scene.level": {
+      if (!game.user?.isGM) throw new Error("Only the GM can change floors")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene?.levels) throw new Error("This Foundry has no floors")
+      const data = {}
+      if (typeof msg.name === "string" && msg.name.trim()) data.name = msg.name.trim()
+      if (msg.src !== undefined) data.background = { src: msg.src || null }
+      if (msg.bottom !== undefined || msg.top !== undefined) data.elevation = { bottom: msg.bottom ?? null, top: msg.top ?? null }
+      let id = msg.id
+      if (msg.op === "create") {
+        const levels = [...scene.levels]
+        const top = Math.max(0, ...levels.map(l => Number(l.elevation?.top) || 0))
+        const step = (scene.grid?.distance || 5) * 4
+        const made = await scene.createEmbeddedDocuments("Level", [{ name: data.name || "Floor " + (levels.length + 1),
+          elevation: data.elevation || { bottom: top, top: top + step }, sort: Math.max(0, ...levels.map(l => l.sort || 0)) + 1, ...(data.background ? { background: data.background } : {}) }])
+        id = made[0]?.id
+      } else {
+        if (!scene.levels.get(id)) throw new Error("Floor not found")
+        await scene.updateEmbeddedDocuments("Level", [{ _id: id, ...data }])
+      }
+      return bridge.reply(msg.reqId, { type: "scene.levelSet", sceneId: scene.id, id, levels: sceneLevels(scene) })
+    }
+    // image.show: { src, title } — a picture shown to every player (Foundry's Show Players).
+    case "image.show": {
+      if (!game.user?.isGM) throw new Error("Only the GM can show pictures")
+      if (!msg.src) throw new Error("No picture")
+      const IP = foundry?.applications?.apps?.ImagePopout ?? globalThis.ImagePopout
+      const pop = new IP({ src: String(msg.src), window: { title: String(msg.title || "Handout") } })
+      await pop.render(true)
+      pop.shareImage?.()
+      return bridge.reply(msg.reqId, { type: "image.shown" })
+    }
+    // scene.live: what moves during play, light enough to ask every couple of seconds (map editor › Play).
+    case "scene.live": {
+      if (!game.user?.isGM) throw new Error("Only the GM can watch the map")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      return bridge.reply(msg.reqId, {
+        type: "scene.live", sceneId: scene.id, active: !!scene.active,
+        darkness: scene.environment?.darknessLevel ?? 0, globalLight: sceneGlobalLight(scene),
+        tokens: scene.tokens.map(sceneEditToken),
+        doors: Object.fromEntries(scene.walls.filter(w => w.door > 0).map(w => [w.id, w.ds || 0])),
+        lights: Object.fromEntries(scene.lights.map(l => [l.id, !!l.hidden])),
+      })
+    }
+    // scene.gridfit: { sceneId, width, height, shiftX, shiftY } — Foundry's own Grid tool (the grid stays, the map
+    // picture is scaled + shifted under it) — and everything placed on the picture goes with it.
+    case "scene.gridfit": {
+      if (!game.user?.isGM) throw new Error("Only the GM can change the grid")
+      const scene = game.scenes.get(msg.sceneId)
+      if (!scene) throw new Error("Scene not found: " + msg.sceneId)
+      const b = scene.dimensions
+      const data = {}
+      for (const k of ["width", "height", "shiftX", "shiftY"]) if (Number.isFinite(Number(msg[k]))) data[k] = Math.round(Number(msg[k]))
+      if (!data.width || !data.height || data.width < 50 || data.height < 50) throw new Error("That grid is too far off")
+      await scene.update(data)
+      const n = scene.dimensions
+      const kx = n.sceneWidth / b.sceneWidth, ky = n.sceneHeight / b.sceneHeight, k = (kx + ky) / 2
+      const X = (x) => Math.round(n.sceneX + (x - b.sceneX) * kx), Y = (y) => Math.round(n.sceneY + (y - b.sceneY) * ky)
+      const moved = {}
+      const put = async (kind, ups) => { if (ups.length) { await scene.updateEmbeddedDocuments(kind, ups, { animate: false }); moved[kind] = ups.length } }
+      await put("Wall", scene.walls.map(w => ({ _id: w.id, c: [X(w.c[0]), Y(w.c[1]), X(w.c[2]), Y(w.c[3])] })))
+      await put("AmbientLight", scene.lights.map(l => ({ _id: l.id, x: X(l.x), y: Y(l.y) })))
+      await put("AmbientSound", scene.sounds.map(l => ({ _id: l.id, x: X(l.x), y: Y(l.y) })))
+      await put("Note", scene.notes.map(l => ({ _id: l.id, x: X(l.x), y: Y(l.y) })))
+      await put("Token", scene.tokens.map(t => ({ _id: t.id, x: X(t.x), y: Y(t.y) })))
+      await put("Tile", scene.tiles.map(t => ({ _id: t.id, x: X(t.x), y: Y(t.y), width: Math.round(t.width * kx), height: Math.round(t.height * ky) })))
+      await put("Drawing", scene.drawings.map(d => {
+        const sh = d.shape?.toObject ? d.shape.toObject() : { ...(d.shape || {}) }
+        if (sh.width != null) sh.width = Math.round(sh.width * kx)
+        if (sh.height != null) sh.height = Math.round(sh.height * ky)
+        if (Array.isArray(sh.points)) sh.points = sh.points.map((v, i) => Math.round(v * (i % 2 ? ky : kx)))
+        if (sh.radius != null) sh.radius = Math.round(sh.radius * k)
+        return { _id: d.id, x: X(d.x), y: Y(d.y), shape: sh }
+      }))
+      await put("Region", scene.regions.map(r => ({ _id: r.id, shapes: r.shapes.map(s0 => {
+        const sh = s0.toObject ? s0.toObject() : { ...s0 }
+        if (sh.x != null) sh.x = X(sh.x)
+        if (sh.y != null) sh.y = Y(sh.y)
+        for (const [key, f] of [["width", kx], ["height", ky], ["radius", k], ["radiusX", kx], ["radiusY", ky]]) if (sh[key] != null) sh[key] = Math.round(sh[key] * f)
+        if (Array.isArray(sh.points)) sh.points = sh.points.map((v, i) => (i % 2 ? Y(v) : X(v)))
+        return sh
+      }) })))
+      return bridge.reply(msg.reqId, { type: "scene.gridfitted", sceneId: scene.id, moved })
     }
     // scene.darkness: { sceneId, level 0..1 } — Foundry's Make Day / Make Night (animated like Foundry's).
     case "scene.darkness": {
@@ -3634,7 +3793,7 @@ async function handleCommand(msg) {
     case "folder.export": {
       if (!game.user?.isGM) throw new Error("Only the GM can export folders")
       const f = game.folders.get(msg.id)
-      if (!f || !SORT_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
+      if (!f || !DIR_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
       f.exportDialog(null)
       return bridge.reply(msg.reqId, { type: "folder.exporting", id: f.id })
     }
@@ -3642,7 +3801,7 @@ async function handleCommand(msg) {
     case "folder.update": {
       if (!game.user?.isGM) throw new Error("Only the GM can edit folders")
       const f = game.folders.get(msg.id)
-      if (!f || !SORT_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
+      if (!f || !DIR_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
       const data = {}
       if (typeof msg.name === "string" && msg.name.trim()) data.name = msg.name.trim()
       if (msg.color !== undefined) data.color = msg.color || null
@@ -3784,10 +3943,91 @@ async function handleCommand(msg) {
       }
       return bridge.reply(msg.reqId, { type: "actor.tokenApplied", actorId: a.id, token: a.prototypeToken.toObject(), src: resolveImg(a.prototypeToken.texture?.src || ""), placed })
     }
+    // ── RealmScreen Items page (world Items = item definitions; copies on actors are their instances) ──
+    case "items.inventory": {
+      const folders = game.folders.filter(f => f.type === "Item").map(f => ({
+        id: f.id, name: f.name, type: "Item", parent: f.folder?.id || null, color: f.color ?? null, sorting: f.sorting || "a", sort: f.sort ?? 0,
+      }))
+      const items = game.items.map(it => itemCard(it))
+      const loc = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, game.i18n.localize(typeof v === "string" ? v : (v?.label ?? k))]))
+      const C = CONFIG.DND5E || {}
+      return bridge.reply(msg.reqId, {
+        type: "items.inventory", folders, items, maxDepth: Number(CONST?.FOLDER_MAX_DEPTH) || 3, system: game.system?.id || null,
+        itemTypes: (game.documentTypes?.Item || []).filter(t => t !== "base").map(id => ({ id, label: game.i18n.localize(CONFIG.Item?.typeLabels?.[id] || id) })),
+        config: {
+          rarities: loc(C.itemRarity), weaponTypes: loc(C.weaponTypes), armorTypes: loc(C.armorTypes), equipmentTypes: loc(C.equipmentTypes),
+          consumableTypes: loc(C.consumableTypes), toolTypes: loc(C.toolTypes), lootTypes: loc(C.lootTypes), damageTypes: loc(C.damageTypes),
+          itemProperties: loc(C.itemProperties), currencies: loc(C.currencies), masteries: loc(C.weaponMasteries), abilities: loc(C.abilities),
+          validProperties: Object.fromEntries(Object.entries(C.validProperties || {}).map(([k, v]) => [k, [...(v || [])]])),
+        },
+      })
+    }
+    // Move world items into a folder (null = out of every folder), or make an Item folder.
+    case "items.move": {
+      if (!game.user?.isGM) throw new Error("Only the GM can move items")
+      const folder = msg.folder && game.folders.get(msg.folder)?.type === "Item" ? msg.folder : null
+      const ups = (msg.ids || []).filter(id => game.items.get(id)).map(id => ({ _id: id, folder }))
+      if (ups.length) await Item.updateDocuments(ups)
+      return bridge.reply(msg.reqId, { type: "items.moved", moved: ups.length })
+    }
+    case "items.folder": {
+      if (!game.user?.isGM) throw new Error("Only the GM can make folders")
+      const parent = msg.parent && game.folders.get(msg.parent)?.type === "Item" ? msg.parent : null
+      const f = await Folder.create({ name: String(msg.name || "New Folder").trim() || "New Folder", type: "Item", folder: parent, sorting: "a" })
+      return bridge.reply(msg.reqId, { type: "items.folderMade", id: f.id })
+    }
+    // ── Any world document by class (Item first): read exactly as stored, change a part, make, copy, delete,
+    // and Foundry's own right-click actions. { docType: "Item", id }.
+    case "doc.get": case "doc.update": case "doc.create": case "doc.delete": case "doc.duplicate":
+    case "doc.sheet": case "doc.ownership": case "doc.export": case "doc.import": case "doc.art": {
+      const KINDS = { Item: game.items, Actor: game.actors, Scene: game.scenes, JournalEntry: game.journal }
+      const kind = String(msg.docType || "Item")
+      const coll = KINDS[kind]
+      if (!coll) throw new Error("Can't handle " + kind)
+      const cls = CONFIG[kind]?.documentClass
+      const gm = () => { if (!game.user?.isGM) throw new Error("Only the GM can do that") }
+      const one = () => { const d = coll.get(msg.id); if (!d) throw new Error(kind + " not found: " + msg.id); return d }
+      const full = (d) => ({ ...d.toObject(), img: d.img, imgUrl: resolveImg(d.img) })
+      switch (msg.type) {
+        case "doc.get": return bridge.reply(msg.reqId, { type: "doc", doc: full(one()), origin: window.location.origin })
+        case "doc.update": { gm(); const d = one(); await d.update(msg.changes || {}, { diff: msg.diff !== false, recursive: msg.recursive !== false }); return bridge.reply(msg.reqId, { type: "doc", doc: full(d) }) }
+        case "doc.create": {
+          gm()
+          const data = { ...(msg.data || {}) }
+          if (data.folder && game.folders.get(data.folder)?.type !== kind) delete data.folder
+          const d = await cls.create(data, { keepId: !!data._id })
+          return bridge.reply(msg.reqId, { type: "doc", doc: full(d), id: d.id })
+        }
+        case "doc.delete": { gm(); const ids = (Array.isArray(msg.ids) ? msg.ids : [msg.id]).filter(id => coll.get(id)); if (ids.length) await cls.deleteDocuments(ids); return bridge.reply(msg.reqId, { type: "doc.deleted", ids }) }
+        case "doc.duplicate": {
+          gm()
+          const d = one()
+          const name = game.i18n?.format?.("DOCUMENT.CopyOf", { name: d.name })
+          const copy = await d.clone({ name: name && !name.includes("DOCUMENT.") ? name : `${d.name} (Copy)` }, { save: true, addSource: true })
+          return bridge.reply(msg.reqId, { type: "doc.duplicated", id: copy?.id || null })
+        }
+        case "doc.sheet": { await one().sheet.render(true); return bridge.reply(msg.reqId, { type: "doc.sheetOpened" }) }
+        case "doc.ownership": {
+          gm()
+          const OC = foundry?.applications?.apps?.DocumentOwnershipConfig ?? globalThis.DocumentOwnershipConfig
+          await new OC({ document: one() }).render(true)
+          return bridge.reply(msg.reqId, { type: "ownership.opened" })
+        }
+        case "doc.export": { await one().exportToJSON(); return bridge.reply(msg.reqId, { type: "doc.exported" }) }
+        case "doc.import": { gm(); one().importFromJSONDialog(); return bridge.reply(msg.reqId, { type: "doc.importing" }) }
+        case "doc.art": {
+          const d = one()
+          const IP = foundry?.applications?.apps?.ImagePopout ?? globalThis.ImagePopout
+          await new IP({ src: d.img, uuid: d.uuid, window: { title: d.name } }).render(true)
+          return bridge.reply(msg.reqId, { type: "doc.artShown" })
+        }
+      }
+      break
+    }
     case "folder.delete": {
       if (!game.user?.isGM) throw new Error("Only the GM can delete folders")
       const f = game.folders.get(msg.id)
-      if (!f || !SORT_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
+      if (!f || !DIR_TYPES.includes(f.type)) throw new Error("Folder not found: " + msg.id)
       const all = !!msg.contents
       await f.delete({ deleteSubfolders: all, deleteContents: all })
       return bridge.reply(msg.reqId, { type: "folder.deleted", id: msg.id })
