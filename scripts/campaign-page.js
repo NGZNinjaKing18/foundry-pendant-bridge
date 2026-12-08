@@ -31,7 +31,7 @@
 
 import { relay } from "./campaigns.js"
 import { linkedHere } from "./live.js"
-import { mySlice, onSlice, setFull, fullPages } from "./private.js"
+import { mySlice, onSlice, setFull, fullPages, pageFor, charactersOf } from "./private.js"
 
 const MOD = "pendant-bridge"
 const KEY = "campaignPages"
@@ -380,7 +380,7 @@ function pageClass() {
         found: CampaignPage.#found, openDoc: CampaignPage.#openDoc, showPic: CampaignPage.#showPic, viewPic: CampaignPage.#viewPic,
         // people
         pin: CampaignPage.#pin, hidePerson: CampaignPage.#hidePerson, notePerson: CampaignPage.#notePerson, unmeet: CampaignPage.#unmeet,
-        addMet: CampaignPage.#addMet, recent: CampaignPage.#recent,
+        addMet: CampaignPage.#addMet, recent: CampaignPage.#recent, seeAsMe: CampaignPage.#seeAsMe,
         // group
         linkGroup: CampaignPage.#linkGroup, openGroup: CampaignPage.#openGroup,
       },
@@ -392,6 +392,16 @@ function pageClass() {
     menuKey = null
     peekKey = null
     oldOpen = new Set()
+    viewAs = null         // the GM's "See it as": a player's user id → the page exactly as they get it (read-only)
+
+    /** Who the page is drawn for: the GM (everything), a player, or the GM seeing it as a player. */
+    get seer() {
+      const real = !!game.user?.isGM
+      const id = real && this.viewAs ? this.viewAs : game.user?.id
+      const gm = real && !this.viewAs
+      return { gm, me: id, preview: real && !!this.viewAs, mine: new Set((gm ? [] : charactersOf(id)).map(n => String(n).toLowerCase())) }
+    }
+    isMine(name) { return !!name && this.seer.mine.has(String(name).toLowerCase()) }
 
     get title() { return this.options.campaign?.name || "Campaign" }
     get cid() { return this.options.campaign?.id }
@@ -461,28 +471,35 @@ function pageClass() {
       if (performance.now() - this.#keptAt > 120) this.#keep()   // an action read it just now → don't re-read the old form
       const el = document.createElement("div")
       el.className = "pb-cp standard-form"
-      const p = this.page
+      const full = this.page
+      const seer = this.seer
+      const p = seer.preview && full ? pageFor(full, seer.me, charactersOf(seer.me)) : full
+      if (seer.preview && full && !p) { this.viewAs = null; return this._renderHTML() }
       if (!p) { el.innerHTML = `<p class="hint">${game.user?.isGM ? "RealmScreen hasn’t sent this campaign’s page yet. It does while it’s connected." : "This page isn’t ready yet."}</p>`; return el }
-      const gm = !!game.user?.isGM, me = game.user?.id
+      const gm = seer.gm, me = seer.me
       const o = p.overview || {}
       const vis = visibleSecrets(p, me, gm)
-      const dot = !gm && unseenFor(p, me).length
+      const dot = !gm && !seer.preview && unseenFor(p, me).length
       const g = linkedGroup(p)
-      const sub = gm ? "You are the GM" : esc(game.user?.character?.name || game.user?.name)
+      const chars = gm ? [] : charactersOf(me).filter(n => this.#party(p).some(m => m.name.toLowerCase() === n.toLowerCase()))
+      const sub = gm ? "You are the GM" : esc(chars.join(", ") || userName(me))
+      const players = game.user?.isGM ? arr(full.users) : []
+      const seeAs = players.length ? `<label class="pb-cp-seeas"><i class="fa-solid fa-eye"></i><select data-enter="viewAs" aria-label="See it as"><option value="">See it as: You</option>${players.map(id => `<option value="${esc(id)}" ${this.viewAs === id ? "selected" : ""}>See it as: ${esc(game.users?.get(id)?.name || userName(id))}</option>`).join("")}</select></label>` : ""
+      el.classList.toggle("pb-cp-asplayer", seer.preview)
       const sess = o.running ? `${Number.isFinite(o.running.number) ? `Session ${o.running.number}` : "A session"} <span class="pb-cp-live">running</span>` : `${o.played || 0} session${o.played === 1 ? "" : "s"} played`
       const next = arr(o.coming)[0]
       const tok = partyToken(this.cid)
       const btns = [
-        gm ? `<button type="button" class="pb-cp-sq${g ? " on" : ""}" data-action="linkGroup" data-tooltip="${g ? `Linked to ${esc(g.name)} — change or unlink` : "Link a group token"}" aria-label="${g ? "Change the linked group" : "Link a group token"}"><i class="fa-solid fa-link"></i></button>` : "",
+        game.user?.isGM && !seer.preview ? `<button type="button" class="pb-cp-sq${g ? " on" : ""}" data-action="linkGroup" data-tooltip="${g ? `Linked to ${esc(g.name)} — change or unlink` : "Link a group token"}" aria-label="${g ? "Change the linked group" : "Link a group token"}"><i class="fa-solid fa-link"></i></button>` : "",
         g ? `<button type="button" class="pb-cp-sq" data-action="openGroup" data-tooltip="Open ${esc(g.name)}" aria-label="Open the group"><i class="fa-solid fa-users"></i></button>` : "",
         tok ? `<button type="button" class="pb-cp-sq" data-action="panParty" data-tooltip="Show the party on the map" aria-label="Show the party on the map"><i class="fa-solid fa-location-dot"></i></button>` : "",
       ].join("")
       const tabs = [["over", "Overview"], ["goals", "Goals"], ["finds", "Findings"], ["sec", `Secrets${dot ? `<span class="pb-cp-dot"></span>` : ""}`]]
       el.innerHTML = `
         <header class="pb-cp-hero">
-          <div class="pb-cp-emblem"><div class="pb-cp-emb">${g?.img ? img(g.img) : `<i class="fa-solid fa-flag"></i>`}</div>${btns ? `<div class="pb-cp-sqs">${btns}</div>` : ""}</div>
+          <div class="pb-cp-emblem"><div class="pb-cp-emb${g?.img ? " pic" : ""}">${g?.img ? img(g.img) : `<i class="fa-solid fa-flag"></i>`}</div>${btns ? `<div class="pb-cp-sqs">${btns}</div>` : ""}</div>
           <div class="pb-cp-heads">
-            <div class="pb-cp-titles"><h2>${esc(o.name || this.title)}</h2><span class="pb-cp-sub">${sub} · ${sess}${g ? ` · <i class="fa-solid fa-link"></i> ${esc(g.name)}` : ""}</span></div>
+            <div class="pb-cp-titles"><h2>${esc(o.name || this.title)}</h2><span class="pb-cp-sub">${sub} · ${sess}${g ? ` · <i class="fa-solid fa-link"></i> ${esc(g.name)}` : ""}</span>${seeAs}</div>
             <div class="pb-cp-cards">
               ${o.date ? `<div class="pb-cp-card" data-tooltip="${esc(o.date)}"><h4>Date</h4><strong>${esc(o.date)}</strong></div>` : ""}
               ${next ? `<div class="pb-cp-card" data-tooltip="${esc(arr(o.coming).map(c => `${c.name} — ${c.rel}`).join(" · "))}"><h4>Coming up</h4><strong>${esc(next.name)}</strong><small>${esc(next.rel)}${arr(o.coming).length > 1 ? ` · +${arr(o.coming).length - 1} more` : ""}</small></div>` : ""}
@@ -491,6 +508,7 @@ function pageClass() {
             </div>
           </div>
         </header>
+        ${seer.preview ? `<div class="pb-cp-asbar"><i class="fa-solid fa-eye"></i> <span>What <strong>${esc(game.users?.get(me)?.name || userName(me))}</strong> sees. Nothing here can be changed.</span><a data-action="seeAsMe">Back to you</a></div>` : ""}
         <nav class="sheet-tabs tabs pb-cp-tabs" role="tablist">${tabs.map(([k, l]) => `<a class="item ${this.tab === k ? "active" : ""}" data-action="go" data-tab="${k}" aria-selected="${this.tab === k}">${l}</a>`).join("")}</nav>
         <section class="pb-cp-body" data-drop="${this.tab === "finds" && gm ? "1" : ""}">${
           this.tab === "goals" ? this.#goals(p, gm) : this.tab === "finds" ? this.#finds(p, gm) : this.tab === "sec" ? this.#secrets(p, vis, gm, me) : this.#overview(p, gm, vis, me)}</section>`
@@ -545,6 +563,7 @@ function pageClass() {
       const el = this.element
       el.addEventListener("keydown", (ev) => {
         const t = ev.target
+        if (ev.key === "Escape" && this.viewAs) { ev.preventDefault(); ev.stopPropagation(); this.viewAs = null; return this.render() }
         if (t.matches?.("a[data-action]") && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); t.click(); return }
         if (!t.matches?.("input[data-enter]")) return
         if (ev.key === "Escape") {
@@ -570,6 +589,7 @@ function pageClass() {
       })
       el.addEventListener("change", (ev) => {
         const t = ev.target
+        if (t.matches?.("select[data-enter=viewAs]")) { this.viewAs = t.value || null; this.comp = null; this.menuKey = null; return this.render() }
         if (t.matches?.("select[data-enter=addFor]") && t.value) { this.addFor = t.value; this.focusNext = `[data-draft="${CSS.escape("g:" + t.value)}"]`; this.render() }
       })
       // A click anywhere outside an open ⋯ menu closes it.
@@ -697,35 +717,35 @@ function pageClass() {
     // ── Overview ──
     #overview(p, gm, vis, me) {
       const party = this.#party(p)
-      const meName = game.user?.character?.name
       const row = (m) => {
         const s = memberStats(m.actor)
         const low = s.hp && s.hp[0] / s.hp[1] < 0.2
         const bar = (v, cls, label) => (v ? `<span class="pb-cp-bl">${label}</span><div class="pb-cp-meter ${cls}" data-tooltip="${label} ${v[0]} / ${v[1]}"><i style="width:${Math.max(0, Math.min(100, v[0] / v[1] * 100))}%"></i></div><span class="pb-cp-val">${v[0]}/${v[1]}</span>` : "")
         const sub = [m.player, m.sub && !s.hp ? m.sub : "", m.away ? "away" : ""].filter(Boolean).join(" · ")
-        return `<div class="pb-cp-crow${low ? " low" : ""}${m.away ? " away" : ""}">${pic(m.img, m.name, "pb-cp-face")}
+        return `<div class="pb-cp-crow${low ? " low" : ""}${m.away ? " away" : ""}${this.isMine(m.name) ? " mine" : ""}${gm ? "" : " nostats"}">${pic(m.img, m.name, "pb-cp-face")}
           <div class="pb-cp-cm"><div class="pb-cp-cn" data-tooltip="${esc(m.name)}">${esc(m.name)}</div>
             ${sub || low ? `<div class="pb-cp-csub">${esc(sub)}${low ? `<em>down to ${s.hp[0]} HP</em>` : ""}</div>` : ""}
             ${s.hp || s.hd ? `<div class="pb-cp-bars">${bar(s.hp, "hp", "HP")}${bar(s.hd, "hd", "HD")}</div>` : !sub ? `<span class="hint">${m.actor ? "No hit points on this actor yet" : "No Foundry actor matched yet"}</span>` : ""}</div>
-          <div class="pb-cp-cs">${s.ac != null ? `<span data-tooltip="Armour Class"><i class="fa-solid fa-shield"></i>${s.ac}</span>` : ""}${s.prc != null ? `<span data-tooltip="Passive Perception"><i class="fa-solid fa-eye"></i>${s.prc}</span>` : ""}${s.ste != null ? `<span data-tooltip="Passive Stealth"><i class="fa-solid fa-user-ninja"></i>${s.ste}</span>` : ""}${s.sur != null ? `<span data-tooltip="Passive Survival"><i class="fa-solid fa-compass"></i>${s.sur}</span>` : ""}</div></div>`
+          ${gm ? `<div class="pb-cp-cs">${s.ac != null ? `<span data-tooltip="Armour Class"><i class="fa-solid fa-shield"></i>${s.ac}</span>` : ""}${s.prc != null ? `<span data-tooltip="Passive Perception"><i class="fa-solid fa-eye"></i>${s.prc}</span>` : ""}${s.ste != null ? `<span data-tooltip="Passive Stealth"><i class="fa-solid fa-user-ninja"></i>${s.ste}</span>` : ""}${s.sur != null ? `<span data-tooltip="Passive Survival"><i class="fa-solid fa-compass"></i>${s.sur}</span>` : ""}</div>` : ""}</div>`
       }
       const open = arr(p.goals).filter(x => !x.old && !x.done).slice(0, 5)
       const finds = arr(p.finds).filter(f => !f.old && (gm || !f.hidden)).slice(-4).reverse()
       const unseen = !gm ? unseenFor(p, me).length : 0
       const waiting = gm ? arr(p.secrets).filter(s => s.state === "waiting").length : 0
-      const whoOf = (x) => (x.who === "party" ? "" : x.who === meName ? "You" : x.who)
-      return `<div class="pb-cp-ov">
-        <div class="pb-cp-col">
+      const unread = gm ? arr(p.secrets).filter(s => s.state === "given" && arr(s.to).some(id => !arr(s.seen).includes(id))).length : 0
+      const whoOf = (x) => (x.who === "party" ? "" : this.isMine(x.who) ? "You" : x.who)
+      return `<div class="pb-cp-ov2">
+        <section>
           <h3 class="pb-cp-h">The party${gm && !linkedGroup(p) ? `<a data-action="linkGroup">Link a group token</a>` : ""}</h3>
-          ${party.map(row).join("") || `<p class="hint">${gm ? "Link a group token (the chain button) or add players to the campaign in RealmScreen." : "Nobody yet."}</p>`}
-        </div>
-        <div class="pb-cp-col">
+          <div class="pb-cp-partygrid">${party.map(row).join("") || `<p class="hint">${gm ? "Link a group token (the chain button) or add players to the campaign in RealmScreen." : "Nobody yet."}</p>`}</div>
+        </section>
+        <div class="pb-cp-trio">
           <div class="pb-cp-panel"><h4>Goals <a data-action="go" data-tab="goals">All ›</a></h4>
-            ${open.map(x => { const d = x.steps.filter(s => s.done).length; return `<div class="pb-cp-prog"><span>${whoOf(x) ? `<small>${esc(whoOf(x))} · </small>` : ""}${esc(x.text)}</span>${x.steps.length ? `<span class="pb-cp-pbar" data-tooltip="${d}/${x.steps.length} steps"><i style="width:${d / x.steps.length * 100}%"></i></span>` : ""}</div>` }).join("") || `<p class="hint">No open goals.</p>`}</div>
+            ${open.map(x => { const d = x.steps.filter(s => s.done).length; return `<div class="pb-cp-prog"><span data-tooltip="${esc(x.text)}">${esc(x.text)}${whoOf(x) ? `<small> · ${esc(whoOf(x))}</small>` : ""}</span>${x.steps.length ? `<small class="pb-cp-pn" data-tooltip="${d} of ${x.steps.length} steps done">${d}/${x.steps.length}</small>` : ""}</div>` }).join("") || `<p class="hint">No open goals.</p>`}</div>
           <div class="pb-cp-panel"><h4>Findings <a data-action="go" data-tab="finds">All ›</a></h4>
             ${finds.length ? `<div class="pb-cp-thumbs">${finds.map(f => `<a class="${f.hidden ? "pb-cp-concealed" : ""}" data-action="openFind" data-id="${esc(f.id)}" data-tooltip="${esc(f.name)}${f.hidden ? " — not found yet" : ""}">${f.img ? img(f.img, f.kind === "picture" ? "" : "fit") : `<i class="fa-solid ${FIND_ICON[f.kind] || "fa-gem"}"></i>`}</a>`).join("")}</div>` : `<p class="hint">Nothing found yet.</p>`}</div>
           <div class="pb-cp-panel"><h4>Secrets <a data-action="go" data-tab="sec">Open ›</a></h4>
-            ${gm ? `<div class="pb-cp-row"><span><i class="fa-solid fa-key"></i> ${arr(p.secrets).filter(s => s.state === "given").length} given</span>${waiting ? `<span class="pb-cp-r">${waiting} waiting</span>` : ""}</div>`
+            ${gm ? `<div class="pb-cp-row"><span><i class="fa-solid fa-key"></i> ${arr(p.secrets).filter(s => s.state === "given").length} given</span>${unread ? `<span class="pb-cp-r" data-tooltip="Given but not opened yet">${unread} unread</span>` : ""}${waiting ? `<span class="pb-cp-r" data-tooltip="Not given yet">${waiting} waiting</span>` : ""}</div>`
               : `<div class="pb-cp-row"><span><i class="fa-solid fa-key"></i> ${vis.length} secret${vis.length === 1 ? "" : "s"}</span>${unseen ? `<span class="pb-cp-new">${unseen} new</span>` : ""}</div>`}</div>
         </div>
       </div>
@@ -830,11 +850,11 @@ function pageClass() {
       const goals = arr(p.goals), info = arr(p.info)
       const live = goals.filter(x => !x.old)
       const chars = this.#characters(p)
-      const me = game.user?.character?.name
       // Only sections with goals (the party's is always there for the GM); a player's own character first.
       const whoHas = new Set(live.map(x => x.who))
-      const order = [...chars].sort((a, b) => (b === me) - (a === me))
-      const sections = [["party", "Party goals"], ...order.filter(n => whoHas.has(n) || this.addFor === n).map(n => [n, n === me ? "Your goals" : `${n}’s goals`])]
+      const order = [...chars].sort((a, b) => this.isMine(b) - this.isMine(a))
+      const sections = [["party", "Party goals"], ...order.filter(n => whoHas.has(n) || this.addFor === n).map(n => [n, this.isMine(n) ? "Your goals" : `${n}’s goals`])]
+      const playerOf = (n) => this.#party(p).find(m => m.name === n)?.player || ""
       const view = readView(this.cid)
       const quick = (who) => `<div class="pb-cp-quick"><i class="fa-solid fa-plus"></i><input type="text" data-draft="g:${esc(who)}" data-enter="quickGoal" data-who="${esc(who)}" placeholder="Add a goal${who === "party" ? "" : ` for ${esc(who)}`}… (Enter)" value="${esc(this.drafts?.["g:" + who] || "")}"></div>`
       const sec = ([who, title]) => {
@@ -844,7 +864,8 @@ function pageClass() {
         const rank = (x) => (x.tag === "urgent" ? 0 : x.tag === "main" ? 1 : 2)        // urgent, then main, then the rest
         const shown = view.hideDone ? list.filter(x => !x.done) : list
         const sorted = [...shown.filter(x => !x.done).sort((a, b) => rank(a) - rank(b)), ...shown.filter(x => x.done)]   // finished ones sink
-        return `<section class="pb-cp-gsec" data-who="${esc(who)}"><h3 class="pb-cp-h">${esc(title)}${list.length ? `<small>${done}/${list.length} done</small>` : ""}</h3>
+        const only = who !== "party" ? (gm ? `<small class="pb-cp-wait" data-tooltip="Other players don’t get these"><i class="fa-solid fa-eye-slash"></i> only ${esc(playerOf(who) || who)} and you</small>` : `<small class="pb-cp-wait"><i class="fa-solid fa-eye-slash"></i> only you and the GM</small>`) : ""
+        return `<section class="pb-cp-gsec" data-who="${esc(who)}"><h3 class="pb-cp-h">${esc(title)}${list.length ? `<small>${done}/${list.length} done</small>` : ""}${only}</h3>
           ${sorted.map(x => this.#goalCard(x, gm, p.ptick)).join("") || (gm ? "" : `<p class="hint">Nothing yet.</p>`)}
           ${gm ? quick(who) : ""}</section>`
       }
@@ -973,6 +994,7 @@ function pageClass() {
     }
 
     // ── actions (`this` = the window) ──
+    static #seeAsMe() { this.viewAs = null; this.render() }
     static #tab(e, t) { this.tab = t.dataset.tab; this.menuKey = null; this.peekKey = null; this.render() }
     // secrets
     static #compose() { this.#keptAt = performance.now(); this.comp = { kind: "note", title: "", text: "", to: [], when: "now", how: "whisper", share: false, days: "3" }; this.render() }

@@ -53,3 +53,11 @@ test("slices: the GM gets everything, each player only theirs, nobody else a sli
   const none = slicesOf({ roster: { active: null, campaigns: [] }, pages: {} }, ["u9"])
   assert.deepEqual(Object.keys(none), ["gm"])
 })
+
+test("a player gets the party's goals and their own character's, never another character's", () => {
+  const page = { users: ["u1", "u2"], overview: {}, goals: [
+    { id: "g1", who: "party", text: "Deliver the seal" }, { id: "g2", who: "Gareth Mahogan", text: "The drowned bell" }, { id: "g3", who: "Grayson Vindsor", text: "The debt" }] }
+  assert.deepEqual(pageFor(page, "u1", ["gareth mahogan"]).goals.map(g => g.id), ["g1", "g2"])
+  assert.deepEqual(pageFor(page, "u2", []).goals.map(g => g.id), ["g1"])
+  assert.deepEqual(slicesOf({ pages: { c: page } }, ["u2"], () => ["Grayson Vindsor"]).u2.pages.c.goals.map(g => g.id), ["g1", "g3"])
+})

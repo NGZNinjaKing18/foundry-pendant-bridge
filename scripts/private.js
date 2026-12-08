@@ -51,9 +51,11 @@ export function canSeeSecret(s, uid, party) {
   return (!!s.revealed || arr(s.shown).length > 0) && arr(party).includes(uid)
 }
 
-/** One campaign page as one player may see it, or null if they aren't in it. */
-export function pageFor(page, uid) {
+/** One campaign page as one player may see it, or null if they aren't in it.
+ *  `mine` = the names of the characters this player plays: another character's own goals stay with that player. */
+export function pageFor(page, uid, mine = []) {
   if (!page || !arr(page.users).includes(uid)) return null
+  const own = new Set(arr(mine).map(n => str(n).toLowerCase()).filter(Boolean))
   const o = page.overview || {}
   const prefs = page.peoplePrefs || {}
   return {
@@ -65,7 +67,7 @@ export function pageFor(page, uid) {
       return { ...rest, to: mine ? arr(s.to) : [], toNames: mine ? s.toNames || {} : {}, seen: arr(s.seen).includes(uid) ? [uid] : [] }
     }),
     asks: [],
-    goals: arr(page.goals),
+    goals: arr(page.goals).filter(g => g && (!str(g.who) || g.who === "party" || own.has(str(g.who).toLowerCase()))),
     info: arr(page.info),
     finds: arr(page.finds).filter(f => f && !f.hidden),
     peoplePrefs: { hidden: [], pinned: [], notes: {}, recent: !!prefs.recent },
@@ -76,12 +78,12 @@ export function pageFor(page, uid) {
 
 /** Every slice to write: { gm: full, [userId]: theirs } (players with nothing are left out).
  *  `calendar` = RealmScreen's calendar (scripts/calendar-model.js cuts each player's part). */
-export function slicesOf(full, playerIds) {
+export function slicesOf(full, playerIds, mineOf = () => []) {
   const gmLog = full.tablelog ? cleanLog(full.tablelog) : null
   const out = { gm: { roster: full.roster || null, pages: full.pages || {}, ...(full.calendar ? { calendar: full.calendar } : {}), ...(gmLog ? { tablelog: gmLog } : {}) } }
   for (const uid of playerIds) {
     const pages = {}
-    for (const [cid, p] of Object.entries(full.pages || {})) { const x = pageFor(p, uid); if (x) pages[cid] = x }
+    for (const [cid, p] of Object.entries(full.pages || {})) { const x = pageFor(p, uid, mineOf(uid)); if (x) pages[cid] = x }
     const roster = rosterFor(full.roster, uid)
     const calendar = full.calendar ? calendarFor(full.calendar, uid) : null
     const tablelog = gmLog ? logFor(gmLog, uid) : null      // the Table log: only a seated player's part
@@ -117,6 +119,13 @@ export const fullCalendar = () => full.calendar || mySlice().calendar || null
 export const fullTableLog = () => full.tablelog || mySlice().tablelog || null
 let pubT = 0, busy = false, again = false
 function schedule() { clearTimeout(pubT); pubT = setTimeout(publish, 150) }
+/** The characters a player plays: actors they own, and their assigned character. */
+export function charactersOf(uid) {
+  const u = game.users?.get(uid)
+  const names = (game.actors?.filter(a => Number(a.ownership?.[uid]) >= 3) ?? []).map(a => a.name)
+  if (u?.character?.name) names.push(u.character.name)
+  return [...new Set(names.filter(Boolean))]
+}
 const gmIds = () => (game.users?.filter(u => u.isGM) ?? []).map(u => u.id)
 
 async function publish() {
@@ -132,7 +141,7 @@ async function publish() {
       if (full.tablelog === undefined) full.tablelog = had?.tablelog ?? null
     }
     const players = (game.users?.filter(u => !u.isGM) ?? []).map(u => u.id)
-    const want = slicesOf(full, players)
+    const want = slicesOf(full, players, charactersOf)
     for (const [key, data] of Object.entries(want)) {
       const json = JSON.stringify(data)
       const msg = sliceMsg(key)

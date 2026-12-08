@@ -1022,6 +1022,24 @@ body.pb-look .ProseMirror.resize-cursor { cursor: var(--cursor-ew-resize, col-re
 .pb-campaign-page .pb-cp-goal.folded { padding-top: 0.4rem; padding-bottom: 0.4rem; }
 .pb-campaign-page .pb-cp-view { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem 1rem; font-size: var(--font-size-12); color: var(--color-text-secondary); }
 .pb-campaign-page .pb-cp-gnote { color: var(--color-text-primary); }
+/* Overview: the party across the top, then Goals · Findings · Secrets side by side. */
+.pb-campaign-page .pb-cp-ov2 { display: flex; flex-direction: column; gap: 0.9rem; }
+.pb-campaign-page .pb-cp-partygrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 0.5rem; }
+.pb-campaign-page .pb-cp-trio { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 0.6rem; align-items: start; }
+@container (max-width: 620px) { .pb-campaign-page .pb-cp-trio { grid-template-columns: 1fr; } }
+.pb-campaign-page .pb-cp-crow.nostats { grid-template-columns: 3rem minmax(0, 1fr); }
+.pb-campaign-page .pb-cp-crow.mine { border-color: var(--pb-cp-accent); }
+.pb-campaign-page .pb-cp-pn { color: var(--color-text-subtle); font-size: var(--font-size-11); flex: none; }
+.pb-campaign-page .pb-cp-h .pb-cp-wait { font-family: var(--font-body, var(--font-primary)); font-weight: normal; font-size: var(--font-size-11); margin-left: 0.5rem; }
+/* The header flag: smaller when it's only the icon. */
+.pb-campaign-page .pb-cp-emb:not(.pic) { width: 3.5rem; height: 3.5rem; font-size: 2.1rem; }
+/* GM: See it as a player. */
+.pb-campaign-page .pb-cp-seeas { margin-left: auto; display: flex; align-items: center; gap: 0.35rem; color: var(--color-text-subtle); font-size: var(--font-size-12); }
+.pb-campaign-page .pb-cp-seeas select { width: auto; height: 1.6rem; font-size: var(--font-size-12); }
+.pb-campaign-page .pb-cp-titles { width: 100%; }
+.pb-campaign-page .pb-cp-asbar { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; padding: 0.3rem 0.6rem; border: 1px solid var(--pb-cp-accent); border-radius: 4px; font-size: var(--font-size-12); color: var(--color-text-secondary); }
+.pb-campaign-page .pb-cp-asbar a { margin-left: auto; color: var(--pb-cp-accent); }
+.pb-campaign-page .pb-cp-asplayer .pb-cp-body :is(button, input, select, textarea, a[data-action]:not([data-action=go], [data-action=openFind], [data-action=fold], [data-action=peek], [data-action=viewPic])) { pointer-events: none; }
 .pb-secret-card { cursor: pointer; border-left: 3px solid var(--pb-accent, var(--color-warm-2)); padding-left: 0.5rem; }
 .pb-secret-card h3 { margin: 0 0 0.25rem; font-size: var(--font-size-14); border: 0; }
 .pb-secret-card p { margin: 0; }
