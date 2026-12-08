@@ -9,6 +9,7 @@
 // ──────────────────────────────────────────────────────────────
 
 import { RATES, toBronze, fromBronze } from "./albuna-model.js"
+import { isMundane, CATEGORY_LABEL } from "./item-import-model.js"
 
 const whole = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0 }
 const ORDER = ["cp", "sp", "gp"]   // smallest first
@@ -48,7 +49,8 @@ export function receive(currency, amount) {
   const add = fromBronze(amount)
   return { gp: whole(currency?.gp) + add.gp, sp: whole(currency?.sp) + add.sp, cp: whole(currency?.cp) + add.cp }
 }
-export const sellFor = (market, bronze) => Math.floor(whole(bronze) * (Number.isFinite(market?.sellRate) ? market.sellRate : 0.5))
+/** What a market pays for one: the row's own regional sell price (RealmScreen, bronze) when set, else bronze × its sell rate. */
+export const sellFor = (market, bronze, own = null) => (own != null && Number.isFinite(Number(own)) ? whole(own) : Math.floor(whole(bronze) * (Number.isFinite(market?.sellRate) ? market.sellRate : 0.5)))
 
 /** Clean a market as RealmScreen sent it. */
 export function normalizeMarket(m) {
@@ -59,6 +61,7 @@ export function normalizeMarket(m) {
     rows: (Array.isArray(m.rows) ? m.rows : []).filter(r => r && r.itemId).map(r => ({
       itemId: String(r.itemId), name: String(r.name || "Item"), img: String(r.img || ""), bronze: whole(r.bronze),
       stock: r.stock == null ? null : whole(r.stock), marks: Array.isArray(r.marks) ? r.marks.map(String) : [], rarity: String(r.rarity || ""),
+      sell: r.sell == null || !Number.isFinite(Number(r.sell)) ? null : whole(r.sell), used: r.used == null || !Number.isFinite(Number(r.used)) ? null : whole(r.used),
     })),
   }
 }
@@ -74,3 +77,59 @@ export function ownedFor(items, row, mod = "pendant-bridge") {
 export const SELLABLE = ["weapon", "equipment", "consumable", "tool", "loot", "container"]
 /** Stack onto what they already carry? Consumables and loot stack; gear doesn't. */
 export const stacks = (type) => type === "consumable" || type === "loot"
+
+// ── the General market: the whole item library, any time, at list price ──
+export const GENERAL = "general"
+export const GENERAL_SELL_RATE = 0.5   // 5e: sell for half
+/**
+ * Library items (plain { id, name, img, type, system, flags }) → market rows: mundane, priced, by name.
+ * A row: { itemId, name, img, bronze, stock: null, marks: [], cat, catLabel, sellFlag }.
+ */
+export function generalRows(items, mod = "pendant-bridge") {
+  const rows = []
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it?.id || !SELLABLE.includes(it.type) || !isMundane(it)) continue
+    const bronze = priceBronze(it.system?.price)
+    if (!bronze) continue
+    const cat = String(it.flags?.[mod]?.category || "custom")
+    rows.push({ itemId: it.id, name: String(it.name || ""), img: it.img || "", bronze, stock: null, marks: [], cat, catLabel: CATEGORY_LABEL[cat] || "Other", sellFlag: it.flags?.[mod]?.sell || null })
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name))
+}
+/** What the General market pays: the item's own saved sell price (RealmScreen's flags.pendant-bridge.sell), else half. */
+export function sellBronze(market, bronze, sellFlag) {
+  if (sellFlag && Number.isFinite(Number(sellFlag.value))) return priceBronze({ value: sellFlag.value, denomination: sellFlag.denomination || "gp" })
+  return sellFor(market, bronze)
+}
+/** Rows matching a search + a category ("" = all). */
+export function filterRows(rows, q = "", cat = "") {
+  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean)
+  return rows.filter(r => (!cat || r.cat === cat) && words.every(w => r.name.toLowerCase().includes(w)))
+}
+
+// ── regions (RealmScreen "Prices by region": flags.pendant-bridge.prices rows) ──
+// A row = { area: "<mapId>|<areaId>", day: worldDay|null, bronze, sell, used }; it holds from its day
+// on, the latest one in force wins. RealmScreen sends the region names + today's world day.
+export const normalizeRegions = (list) => (Array.isArray(list) ? list : [])
+  .filter(r => r && typeof r.ref === "string" && r.ref.includes("|") && r.name).map(r => ({ ref: r.ref, name: String(r.name) }))
+const optWhole = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : whole(v))
+/** The row in force for `ref` on `day` (null day = any time), or null. */
+export function regionRow(prices, ref, day = null) {
+  const d = Number.isFinite(day) ? day : Infinity
+  const hits = (Array.isArray(prices) ? prices : []).filter(r => r && r.area === ref && (r.day == null || r.day <= d))
+  hits.sort((a, b) => (a.day ?? -Infinity) - (b.day ?? -Infinity))
+  const r = hits.pop()
+  return r ? { bronze: whole(r.bronze), sell: optWhole(r.sell), used: optWhole(r.used) } : null
+}
+/** Every price an item has today: the list price first, then one per known region with a row in force. */
+export function priceChoices(prices, baseBronze, regions = [], day = null) {
+  const out = [{ ref: "", name: "List price", bronze: whole(baseBronze), sell: null, used: null }]
+  for (const g of regions) { const r = regionRow(prices, g.ref, day); if (r) out.push({ ref: g.ref, name: g.name, ...r }) }
+  return out
+}
+/** The price to use when the shopper is in `here` ("" = not said): that region's, the only one there is,
+ *  or null = ask (more than one and no region picked). In a region without its own row = the list price. */
+export function pickChoice(choices, here = "") {
+  if (here) return choices.find(c => c.ref === here) || choices[0]
+  return choices.length === 1 ? choices[0] : null
+}

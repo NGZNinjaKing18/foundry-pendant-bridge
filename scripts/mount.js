@@ -18,7 +18,10 @@
 // ──────────────────────────────────────────────────────────────
 
 import { MOD, MOUNT_TYPE, KINDS, SLOTS, SIZES, kindOf, tackOf, bagsOf, planMove, planEquip, planTackUp, mayRelay,
-  isAnimal, animalThresholds, kindVehicleSystem, mountSystemFrom, migrateOldMount, sharesPlayer, guessKind, SRD, SRD_PACKS } from "./mount-model.js"
+  isAnimal, animalThresholds, kindVehicleSystem, mountSystemFrom, migrateOldMount, sharesPlayer, guessKind, SRD, SRD_PACKS, fitsMount } from "./mount-model.js"
+import { marketSources, marketSource, buyFrom, showMarket, cellHTML, findHTML, applyFind, flashPurse, regionHTML, wireRegion } from "./market.js"
+import { ownedFor } from "./market-model.js"
+import { purseText } from "./albuna-model.js"
 
 const QUERY = `${MOD}.mountMove`
 const DEFAULT_IMG = `modules/${MOD}/assets/mount.svg`
@@ -37,6 +40,8 @@ const kindLabel = (a) => kindOf(a?.system?.kind).label
 /** Tack & Bags tab (world setting, on by default). Off = dnd5e's Cargo tab only. */
 export function ahInUse() { try { return game.settings.get(MOD, "mountAH") !== false } catch { return true } }
 export function tackTabShown(actor) { const k = kindOf(actor?.system?.kind); return ahInUse() && (isAnimal(actor?.system?.kind) || !!k.bins) }
+/** Market tab: whoever owns the mount (buying puts things on it). */
+export const marketTabShown = (actor) => !!actor?.isOwner
 
 // ══ who it belongs to ══════════════════════════════════════════
 /** The mounts that go with a character (one player explicitly owns both) and this user may see. */
@@ -253,12 +258,18 @@ function defineSheet() {
   if (!VS) return null
   const parts = {}
   for (const [k, v] of Object.entries(VS.PARTS)) {
-    if (k === "effects") parts.tack = { container: { classes: ["tab-body"], id: "tabs" }, template: `modules/${MOD}/templates/mount-tack.hbs`, scrollable: [""] }
+    if (k === "effects") {
+      parts.tack = { container: { classes: ["tab-body"], id: "tabs" }, template: `modules/${MOD}/templates/mount-tack.hbs`, scrollable: [""] }
+      parts.market = { container: { classes: ["tab-body"], id: "tabs" }, template: `modules/${MOD}/templates/mount-market.hbs`, scrollable: [""] }
+    }
     parts[k] = v
   }
   const tabs = []
   for (const t of VS.TABS) {
-    if (t.tab === "effects") tabs.push({ tab: "tack", label: "Tack & Bags", icon: "fa-solid fa-horse", condition: tackTabShown })
+    if (t.tab === "effects") {
+      tabs.push({ tab: "tack", label: "Tack & Bags", icon: "fa-solid fa-horse", condition: tackTabShown })
+      tabs.push({ tab: "market", label: "Market", icon: "fa-solid fa-scale-balanced", condition: marketTabShown })
+    }
     tabs.push(t)
   }
   return class MountSheet extends VS {
@@ -275,6 +286,53 @@ function defineSheet() {
       await super._onRender(context, options)
       try { this._pbKindUI(context) } catch (e) { console.warn("[pendant-bridge] mount kind UI", e) }
       this.element.classList.toggle("pb-animal", isAnimal(this.actor.system.kind))   // an animal pulls, it isn't pulled: no "Drop draft animal"
+      try { this._pbMarket() } catch (e) { console.warn("[pendant-bridge] mount market", e) }
+    }
+    /** who pays in the Market tab: the riders this user owns, then the mount's own coins */
+    _pbPayers() {
+      const riders = ridersOf(this.actor).filter(a => a.isOwner)
+      const mine = game.user?.character
+      if (mine && riders.includes(mine)) riders.splice(riders.indexOf(mine), 1), riders.unshift(mine)
+      return this.actor.system?.currency ? [...riders, this.actor] : riders
+    }
+    /** Market tab: the markets (General + the GM's open local one), only what this mount / vehicle can use.
+     *  Buy = the chosen rider (or the mount's own coins) pays; it goes straight onto the mount. */
+    _pbMarket() {
+      const sec = this.element.querySelector('section.pb-mount-market[data-tab="market"]'); if (!sec) return
+      const kind = this.actor.system.kind, kl = kindLabel(this.actor), all = marketSources()
+      const src = all.find(x => x.id === this._pbSrc) || all[0]; this._pbSrc = src?.id
+      const payers = this._pbPayers()
+      const payer = payers.find(a => a.id === this._pbPayerId) || payers[0] || null
+      this._pbPayerId = payer?.id || null
+      const person = payers.find(a => a !== this.actor) || null
+      const nameOf = (a) => (a === this.actor ? this.actor.name + "'s own coins" : a.name)
+      const items = [...this.actor.items]
+      const rows = (src?.rows || []).map(r => ({ ...r, fit: fitsMount(kind, src.data(r.itemId) || { name: r.name }) })).filter(r => r.fit)
+      const cells = rows.map(r => cellHTML(r, { buy: !!payer, actions: false, extra: '<div class="pb-mk-fit">' + esc(r.fit) + (ownedFor(items, r, MOD) ? " · has one" : "") + "</div>" })).join("")
+      const pick = payers.length > 1
+        ? '<select name="pbPayer" aria-label="Paying">' + payers.map(a => '<option value="' + a.id + '"' + (a === payer ? " selected" : "") + ">" + esc(nameOf(a)) + "</option>").join("") + "</select>"
+        : "<b>" + esc(payer ? nameOf(payer) : "Nobody to pay") + "</b>"
+      sec.innerHTML = '<div class="pb-market pb-mount-mk"><header class="pb-mk-head">' + pick + (src?.local ? "" : regionHTML()) +
+        '<span class="pb-mk-purse"><i class="fa-solid fa-coins" inert></i> ' + esc(payer ? purseText(payer.system?.currency || {}) : "—") + "</span>" +
+        (person ? '<button type="button" class="pb-mk-whole" data-tooltip="Everything, for ' + esc(person.name) + '"><i class="fa-solid fa-scale-balanced" inert></i> Whole market</button>' : "") + "</header>" +
+        (all.length > 1 ? '<nav class="pb-mk-src" aria-label="Markets">' + all.map(x => '<a class="pb-mk-srcitem' + (x === src ? " active" : "") + '" data-pb-src="' + esc(x.id) + '"><i class="fa-solid ' + (x.local ? "fa-store" : "fa-scale-balanced") + '" inert></i> ' + esc(x.name) + "</a>").join("") + "</nav>" : "") +
+        '<p class="hint">Only what a ' + esc(kl) + " can use — it goes straight onto " + esc(this.actor.name) + ".</p>" +
+        (!payer ? '<p class="hint">Buying needs a character who shares ' + esc(this.actor.name) + " (Configure Ownership).</p>" : "") +
+        (rows.length > 8 ? findHTML(rows, this._pbQ || "", this._pbCat || "") : "") +
+        '<div class="pb-mk-grid">' + cells + '<p class="hint pb-mk-none"' + (rows.length ? " hidden" : "") + ">" + (rows.length ? "Nothing matches." : "Nothing in " + esc(src?.name || "the market") + " fits a " + esc(kl) + ".") + "</p></div></div>"
+      const q = sec.querySelector("input[name=pbq]"), cat = sec.querySelector("select[name=pbcat]")
+      const find = () => { this._pbQ = q?.value || ""; this._pbCat = cat?.value || ""; applyFind(sec, this._pbQ, this._pbCat) }
+      q?.addEventListener("input", find); cat?.addEventListener("change", (e) => { e.stopPropagation(); find() })
+      if (q || cat) applyFind(sec, this._pbQ, this._pbCat)
+      wireRegion(sec)
+      sec.querySelector("select[name=pbPayer]")?.addEventListener("change", (e) => { e.stopPropagation(); this._pbPayerId = e.target.value; this._pbMarket() })
+      for (const t of sec.querySelectorAll("[data-pb-src]")) t.addEventListener("click", (e) => { e.preventDefault(); this._pbSrc = t.dataset.pbSrc; this._pbMarket() })
+      sec.querySelector(".pb-mk-whole")?.addEventListener("click", (e) => { e.preventDefault(); showMarket(payer && payer !== this.actor ? payer : person, src?.id) })
+      for (const btn of sec.querySelectorAll(".pb-mk-buy")) btn.addEventListener("click", async (e) => {
+        e.preventDefault(); e.stopPropagation()
+        const r = await buyFrom(marketSource(this._pbSrc), btn.closest("[data-item]")?.dataset.item, game.actors.get(this._pbPayerId), this.actor)
+        if (r === "poor") flashPurse(sec)
+      })
     }
     /** the kind under the name: a label in Play, a picker in Edit */
     _pbKindUI(context) {
@@ -492,8 +550,13 @@ export function installMounts() {
     if (userId === game.user.id && a.getFlag(MOD, "fresh")) applyKind(a, a.system.kind, { stats: true }).then(() => a.unsetFlag(MOD, "fresh"))
     rerenderOwners(a)
   })
+  // Market tab: follow the open market, and the payer's coins
+  const marketMounts = () => (game.actors?.contents || []).filter(m => isMount(m) && m.sheet?.rendered)
+  for (const h of ["createSetting", "updateSetting"]) Hooks.on(h, (st) => { if (st?.key === MOD + ".openMarket") for (const m of marketMounts()) m.sheet._pbMarket?.() })
+  Hooks.on(`${MOD}.marketRegion`, () => { for (const m of marketMounts()) m.sheet._pbMarket?.() })   // region picked / RealmScreen's regions changed
   Hooks.on("updateActor", (a, changes) => {
     if (isMount(a)) { rerenderOwners(a); return }
+    if (changes?.system?.currency) for (const m of marketMounts()) if (m.sheet._pbPayerId === a.id) m.sheet._pbMarket?.()
     if (changes?.ownership) for (const m of game.actors?.contents || []) if (isMount(m) && m.sheet?.rendered) m.sheet.render(false)
   })
   Hooks.on("deleteActor", (a) => { if (isMount(a)) rerenderOwners(a) })

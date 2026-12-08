@@ -40,6 +40,12 @@ function sets() {
   return (cache = { ids, uuids, sources, home: top })
 }
 /** Is this item (world, compendium or on an actor) RealmScreen's / from RealmScreen? */
+/** The item library: every world Item in RealmScreen's home folder tree (players' browsers hold them too —
+ *  Foundry only hides them in the sidebar). The General market sells from this. */
+export function libraryItems() {
+  const { ids } = sets()
+  return [...ids].map(id => game.items?.get(id)).filter(Boolean)
+}
 export function isRealmItem(doc) {
   if (!doc) return false
   const s = sets()

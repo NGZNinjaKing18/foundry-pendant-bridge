@@ -27,3 +27,58 @@ test("markets from RealmScreen are cleaned; owned items found by our flag, then 
   assert.equal(ownedFor([{ name: "Rope", id: "x" }], row).id, "x")
   assert.equal(stacks("consumable"), true); assert.equal(stacks("weapon"), false)
 })
+
+import { generalRows, filterRows, GENERAL_SELL_RATE } from "../scripts/market-model.js"
+test("General market: the library's mundane, priced items, by name; search + category", () => {
+  const lib = [
+    { id: "a", name: "Rope, Hempen", type: "loot", img: "r.webp", system: { price: { value: 1, denomination: "gp" } }, flags: { "pendant-bridge": { category: "gear" } } },
+    { id: "b", name: "Longsword", type: "weapon", system: { type: { value: "martialM" }, price: { value: 15, denomination: "gp" } }, flags: { "pendant-bridge": { category: "weapons" } } },
+    { id: "c", name: "Flame Tongue", type: "weapon", system: { rarity: "rare", price: { value: 5000, denomination: "gp" } } },
+    { id: "d", name: "Free Pebble", type: "loot", system: { price: { value: 0, denomination: "gp" } } },
+    { id: "e", name: "Hooves", type: "weapon", system: { type: { value: "natural" }, price: { value: 1, denomination: "gp" } } },
+    { id: "f", name: "Fireball", type: "spell", system: { price: { value: 1, denomination: "gp" } } },
+  ]
+  const rows = generalRows(lib)
+  assert.deepEqual(rows.map(r => r.itemId), ["b", "a"])
+  assert.equal(rows[0].bronze, 15 * 2500)
+  assert.equal(rows[1].catLabel, "Adventuring Gear")
+  assert.equal(rows[0].stock, null)
+  assert.deepEqual(filterRows(rows, "rope").map(r => r.itemId), ["a"])
+  assert.deepEqual(filterRows(rows, "", "weapons").map(r => r.itemId), ["b"])
+  assert.deepEqual(filterRows(rows, "long sw").map(r => r.itemId), ["b"])
+  assert.equal(GENERAL_SELL_RATE, 0.5)
+})
+
+import { sellBronze } from "../scripts/market-model.js"
+test("General market sell price: the item's own sell flag, else half", () => {
+  const g = { sellRate: 0.5 }
+  assert.equal(sellBronze(g, 2500), 1250)
+  assert.equal(sellBronze(g, 2500, { value: 7 }), 7 * 2500)
+  assert.equal(sellBronze(g, 2500, { value: 3, denomination: "sp" }), 300)
+})
+
+test("local market rows: the region's own sell price wins over the market's rate", () => {
+  const m = normalizeMarkets({ markets: [{ id: "m1", sellRate: 0.5, rows: [{ itemId: "a", bronze: 1000, sell: 700, used: 300 }, { itemId: "b", bronze: 1000, sell: null }] }] }).markets[0]
+  assert.equal(m.rows[0].sell, 700); assert.equal(m.rows[0].used, 300); assert.equal(m.rows[1].sell, null)
+  assert.equal(sellFor(m, 1000, m.rows[0].sell), 700)
+  assert.equal(sellFor(m, 1000, m.rows[1].sell), 500)
+})
+
+test("regional prices: the row in force, the choices, and when to ask", async () => {
+  const { regionRow, priceChoices, pickChoice, normalizeRegions } = await import("../scripts/market-model.js")
+  const prices = [
+    { area: "m|central", day: 100, bronze: 45000, sell: 30000, used: 17500 },
+    { area: "m|central", day: null, bronze: 40000 },
+    { area: "m|south", day: 500, bronze: 50000 },
+  ]
+  assert.deepEqual(regionRow(prices, "m|central", 50), { bronze: 40000, sell: null, used: null })
+  assert.deepEqual(regionRow(prices, "m|central", 200), { bronze: 45000, sell: 30000, used: 17500 })
+  assert.equal(regionRow(prices, "m|south", 200), null)
+  const regions = normalizeRegions([{ ref: "m|central", name: "Central" }, { ref: "m|south", name: "South" }, { ref: "bad", name: "x" }])
+  const ch = priceChoices(prices, 37500, regions, 200)
+  assert.deepEqual(ch.map(c => [c.name, c.bronze]), [["List price", 37500], ["Central", 45000]])
+  assert.equal(pickChoice(ch, ""), null)                       // two prices, no region → ask
+  assert.equal(pickChoice(ch, "m|central").bronze, 45000)
+  assert.equal(pickChoice(ch, "m|south").bronze, 37500)        // a region without its own price → list price
+  assert.equal(pickChoice(priceChoices([], 100, regions, 200), "").bronze, 100)   // one price → no question
+})

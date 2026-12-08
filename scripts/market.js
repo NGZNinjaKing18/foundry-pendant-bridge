@@ -1,5 +1,12 @@
 // ──────────────────────────────────────────────────────────────
-// Local markets in Foundry (RealmScreen Items page, 2026-12-08 — the user's notebook).
+// Markets in Foundry (RealmScreen Items page, 2026-12-08 — the user's notebook).
+//
+//   • The General market (the user, 2026-12-08): always open, from any character sheet's Inventory
+//     ("Market") or the money readout. It sells the whole item library (realm-items.js libraryItems():
+//     mundane, priced) at its list price and buys back at the item's own sell price, else half. Can't
+//     pay → nothing happens, the money readout flashes red. Bought → into the inventory; sold → out.
+//   • A local market the GM opened shows as a second tab (its own prices, stock and sell rate).
+//   • The mount sheet's Market tab (mount.js) draws the same squares, only what that mount can use.
 //
 //   • RealmScreen sends its markets, priced for today in Albuna bronze (relay "markets.set"); the
 //     GM's browser keeps that copy (client setting), so the GM can open one from Foundry too:
@@ -18,7 +25,8 @@
 // ──────────────────────────────────────────────────────────────
 
 import { isAlbuna, purseText } from "./albuna-model.js"
-import { pay, receive, moneyText, priceBronze, sellFor, normalizeMarkets, normalizeMarket, ownedFor, SELLABLE, stacks } from "./market-model.js"
+import { pay, receive, moneyText, priceBronze, sellFor, normalizeMarkets, normalizeMarket, ownedFor, SELLABLE, stacks, GENERAL, GENERAL_SELL_RATE, generalRows, sellBronze, normalizeRegions, priceChoices, pickChoice } from "./market-model.js"
+import { libraryItems } from "./realm-items.js"
 
 const MOD = "pendant-bridge"
 const CHANNEL = `module.${MOD}`
@@ -32,12 +40,45 @@ export function setMarketSender(fn) { sender = typeof fn === "function" ? fn : n
 const toRealm = (m) => { try { sender?.(m) } catch { /* RealmScreen gone */ } }
 
 const synced = () => { try { return normalizeMarkets(game.settings.get(MOD, "markets")) } catch { return normalizeMarkets(null) } }
+// where the shopper is: RealmScreen's regions (world setting, names only) + this browser's pick
+const regionWorld = () => { try { const w = game.settings.get(MOD, "marketWorld"); return { regions: normalizeRegions(w?.regions), day: Number.isFinite(w?.day) ? w.day : null } } catch { return { regions: [], day: null } } }
+export const marketRegions = () => regionWorld().regions
+export function hereNow() { try { const h = game.settings.get(MOD, "marketRegion") || ""; return marketRegions().some(r => r.ref === h) ? h : "" } catch { return "" } }
+export async function setHere(ref) { await game.settings.set(MOD, "marketRegion", String(ref || "")) }
+/** The "You're in" picker for the top of a market (General market and the mount tab). */
+export function regionHTML() {
+  const regs = marketRegions(), here = hereNow()
+  if (!regs.length) return ""
+  return `<label class="pb-mk-region"><i class="fa-solid fa-location-dot" inert></i><select name="pbRegion" aria-label="You're in" data-tooltip="Prices follow the region you're in; items with no price there cost their list price">
+    <option value="" ${here ? "" : "selected"}>Region: not set</option>${regs.map(r => `<option value="${esc(r.ref)}" ${r.ref === here ? "selected" : ""}>In ${esc(r.name)}</option>`).join("")}</select></label>`
+}
+/** Wire a region picker (anywhere) to the saved choice. */
+export function wireRegion(root) {
+  root?.querySelector("select[name=pbRegion]")?.addEventListener("change", (e) => { e.stopPropagation(); setHere(e.target.value) })
+}
+/** More than one price and no region picked: ask which. → the choice, or null (cancelled). */
+async function askPrice(row, verb = "Buy") {
+  const D = foundry.applications.api.DialogV2
+  const res = await D.wait({
+    window: { title: `${verb} ${row.name} — where are you?` },
+    content: `<p>${esc(row.name)} costs different amounts by region.</p><label class="checkbox"><input type="checkbox" name="remember" checked> Remember the region I pick</label>`,
+    buttons: row.choices.map((c, i) => ({ action: "c" + i, label: `${c.name} · ${verb === "Sell" ? moneyText(c.sell ?? Math.floor(c.bronze / 2)) : moneyText(c.bronze)}`, default: i === 0,
+      callback: (_ev, btn) => ({ i, remember: !!btn.form?.elements?.remember?.checked }) })),
+    rejectClose: false,
+  }).catch(() => null)
+  if (!res || typeof res !== "object") return null
+  const c = row.choices[res.i]
+  if (res.remember && c?.ref) await setHere(c.ref)
+  return c || null
+}
 const openNow = () => { try { const o = game.settings.get(MOD, "openMarket"); return o && o.market ? o : null } catch { return null } }
 
 // ── relay (GM's browser) ──────────────────────────────────────
 export async function marketsSet(msg) {
   const next = normalizeMarkets(msg)
   await game.settings.set(MOD, "markets", next)
+  const world = { regions: normalizeRegions(msg.regions), day: Number.isFinite(msg.day) ? Math.floor(msg.day) : null }
+  if (JSON.stringify(world) !== JSON.stringify(regionWorld())) await game.settings.set(MOD, "marketWorld", world)
   // The open market's prices / rows follow RealmScreen while it stays open.
   const o = openNow()
   if (o) { const m = next.markets.find(x => x.id === o.market.id); if (m) await openMarket(m.id, { quiet: true }) }
@@ -58,7 +99,7 @@ export async function openMarket(id, { quiet = false } = {}) {
     items[r.itemId] = d
   }
   await game.settings.set(MOD, "openMarket", { market: m, items, at: Date.now() })
-  if (!quiet) { emit({ t: "market.show" }); showMarket(); toRealm({ type: "market.opened", id }) }
+  if (!quiet) { emit({ t: "market.show", id }); showMarket(null, id); toRealm({ type: "market.opened", id }) }
   return { ok: true, id, rows: m.rows.length }
 }
 export async function closeMarket() {
@@ -85,134 +126,219 @@ async function onDeal(m) {
 }
 const tellDeal = (deal) => { if (game.user?.isGM) onDeal(deal); else emit({ t: "market.deal", ...deal }) }
 
+// ── where you can shop: the General market (the item library, any time) + the local one the GM opened ──
+const shopCopy = (it) => { const d = it.toObject(); delete d._id; delete d.folder; delete d.ownership; delete d.sort; return d }
+function generalSource() {
+  const lib = libraryItems()
+  const byId = new Map(lib.map(i => [i.id, i]))
+  const { regions, day } = regionWorld(), here = hereNow()
+  const rows = generalRows(lib, MOD).map(r => {
+    const choices = priceChoices(byId.get(r.itemId)?.flags?.[MOD]?.prices, r.bronze, regions, day)
+    const c = pickChoice(choices, here)
+    return { ...r, choices, ask: !c, bronze: c ? c.bronze : r.bronze, sell: c?.sell ?? null, used: c?.used ?? null }
+  })
+  return {
+    id: GENERAL, name: "General market", area: "", note: "", local: false, buys: true, sellRate: GENERAL_SELL_RATE,
+    rows, data: (id) => (byId.has(id) ? shopCopy(byId.get(id)) : null),
+  }
+}
+function localSource() {
+  const o = openNow()
+  return o ? { ...o.market, local: true, rateText: o.rateText || "", data: (id) => o.items?.[id] || null } : null
+}
+/** Every market a player can shop in right now: the GM's open local market first, then the General market. */
+export function marketSources() { return [localSource(), generalSource()].filter(Boolean) }
+export const marketSource = (id) => { const all = marketSources(); return all.find(s => s.id === id) || all[0] }
+
+/** The purse flashes red for a second (can't afford — nothing else happens). */
+export function flashPurse(root) {
+  for (const el of root?.querySelectorAll?.(".pb-mk-purse") || []) {
+    el.classList.remove("pb-mk-poor"); void el.offsetWidth; el.classList.add("pb-mk-poor")
+    setTimeout(() => el.classList.remove("pb-mk-poor"), 1000)
+  }
+}
+
+/**
+ * Buy one row of a market: `payer` pays (gold / silver / bronze), it lands on `into` (the payer, or e.g.
+ * their mount — the mount sheet's Market tab). → "ok" | "poor" (can't pay: nothing happens) | "out" | null.
+ */
+export async function buyFrom(src, itemId, payer, into = payer) {
+  const row = src?.rows.find(r => r.itemId === itemId)
+  const data = row && src.data(itemId)
+  if (!row || !data || !payer?.isOwner || !into?.isOwner) return null
+  if (row.stock === 0) return "out"
+  let bronze = row.bronze
+  if (row.ask) { const c = await askPrice(row); if (!c) return null; bronze = c.bronze }
+  const next = pay(payer.system?.currency, bronze)
+  if (!next) return "poor"
+  const have = stacks(data.type) ? ownedFor([...into.items], row, MOD) : null
+  await payer.update({ "system.currency.gp": next.gp, "system.currency.sp": next.sp, "system.currency.cp": next.cp })
+  if (have) await have.update({ "system.quantity": (have.system?.quantity ?? 1) + 1 })
+  else {
+    const d = foundry.utils.deepClone(data)
+    d.system = { ...(d.system || {}), quantity: 1, equipped: false }
+    d.flags = { ...(d.flags || {}), [MOD]: { ...(d.flags?.[MOD] || {}), defId: itemId } }
+    await into.createEmbeddedDocuments("Item", [d])
+  }
+  ui.notifications?.info(into === payer ? `${payer.name} bought ${row.name} for ${moneyText(bronze)}.` : `${payer.name} bought ${row.name} for ${into.name} (${moneyText(bronze)}).`)
+  if (src.local) tellDeal({ kind: "buy", marketId: src.id, itemId, name: row.name, actor: payer.name, bronze })
+  return "ok"
+}
+/** Sell one of `it` (a stack goes down by one; the last one leaves the inventory) for `amount` bronze. */
+async function sellOne(src, actor, it, amount, itemId, used = null) {
+  const D = foundry.applications.api.DialogV2
+  if (used != null && used !== amount) {
+    // the region pays less for a worn one: the seller says which theirs is
+    const pick = await D.wait({ window: { title: `Sell ${it.name}?` }, content: `<p>${esc(src.name)} pays <b>${esc(moneyText(amount))}</b> for one ${esc(it.name)} in good shape, <b>${esc(moneyText(used))}</b> for a used one.</p>`,
+      buttons: [{ action: "new", label: `Good shape · ${moneyText(amount)}`, default: true }, { action: "used", label: `Used · ${moneyText(used)}` }, { action: "no", label: "Cancel" }], rejectClose: false }).catch(() => null)
+    if (pick !== "new" && pick !== "used") return false
+    if (pick === "used") amount = used
+  } else {
+    const ok = await D.confirm({ window: { title: `Sell ${it.name}?` }, content: `<p>${esc(src.name)} pays <b>${esc(moneyText(amount))}</b> for one ${esc(it.name)}.</p>` }).catch(() => false)
+    if (!ok) return false
+  }
+  const q = it.system?.quantity ?? 1
+  if (q > 1) await it.update({ "system.quantity": q - 1 })
+  else await it.delete()
+  const next = receive(actor.system?.currency, amount)
+  await actor.update({ "system.currency.gp": next.gp, "system.currency.sp": next.sp, "system.currency.cp": next.cp })
+  ui.notifications?.info(`${actor.name} sold ${it.name} for ${moneyText(amount)}.`)
+  if (src.local) tellDeal({ kind: "sell", marketId: src.id, itemId: itemId || "", name: it.name, actor: actor.name, bronze: amount })
+  return true
+}
+
 // ── the window ────────────────────────────────────────────────
 function myActors() {
   const own = game.actors?.filter(a => a.type === "character" && a.isOwner) || []
   const mine = game.user?.character
   return mine ? [mine, ...own.filter(a => a.id !== mine.id)] : own
 }
+const MARK_ICON = { magic: "fa-solid fa-wand-sparkles", attune: "fa-solid fa-link" }
+const MARK_TIP = { magic: "Magical", attune: "Needs attunement", worn: "Worn" }
+/** One square (the user's sketch): picture + marks, title, price, Buy | Sell. Shared with the mount's Market tab. */
+export function cellHTML(r, { buy = true, sell = null, sellTip = "", extra = "", actions = true } = {}) {
+  const out = r.stock === 0
+  const marks = (r.marks || []).map(k => `<i class="pb-mk-mark ${MARK_ICON[k] || "fa-solid fa-triangle-exclamation"}" data-tooltip="${esc(MARK_TIP[k] || k)}" inert></i>`).join("")
+  return `<div class="pb-mk-cell${out ? " is-out" : ""}" data-item="${esc(r.itemId)}" data-name="${esc(r.name.toLowerCase())}" data-cat="${esc(r.cat || "")}">
+    <div class="pb-mk-pic">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : `<i class="fa-solid fa-box" inert></i>`}${marks ? `<span class="pb-mk-marks">${marks}</span>` : ""}</div>
+    <div class="pb-mk-title" data-tooltip="${esc(r.name)}">${esc(r.name)}</div>${extra}
+    <div class="pb-mk-price">${esc(moneyText(r.bronze))}${r.ask ? ` · <span class="pb-mk-many" data-tooltip="${esc(r.choices.map(c => `${c.name}: ${moneyText(c.bronze)}`).join(" · "))}">${r.choices.length} prices</span>` : ""}${r.stock != null ? ` · <span class="pb-mk-stock">${out ? "sold out" : `${r.stock} left`}</span>` : ""}</div>
+    <div class="pb-mk-bar${sell == null ? " pb-mk-one" : ""}">
+      <button type="button" class="pb-mk-buy" ${actions ? 'data-action="buy"' : ""} ${!buy || out ? "disabled" : ""}>Buy</button>
+      ${sell == null ? "" : `<button type="button" class="pb-mk-sell" data-action="sell" ${sell ? "" : "disabled"} data-tooltip="${esc(sellTip)}">Sell</button>`}
+    </div>
+  </div>`
+}
+/** Search box + category picker over a grid of cells: hides cells in place (focus stays in the box). */
+export function findHTML(rows, q = "", cat = "") {
+  const cats = [...new Map(rows.map(r => [r.cat, r.catLabel])).entries()].filter(([k]) => k).sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+  return `<div class="pb-mk-find"><input type="search" name="pbq" placeholder="Search" aria-label="Search" value="${esc(q)}">${cats.length > 1 ? `<select name="pbcat" aria-label="Category"><option value="">Everything</option>${cats.map(([k, l]) => `<option value="${esc(k)}" ${k === cat ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}</div>`
+}
+export function applyFind(root, q = "", cat = "") {
+  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean)
+  let shown = 0
+  for (const c of root.querySelectorAll(".pb-mk-cell")) {
+    const ok = (!cat || c.dataset.cat === cat) && words.every(w => c.dataset.name.includes(w))
+    c.hidden = !ok; if (ok) shown++
+  }
+  const none = root.querySelector(".pb-mk-none"); if (none) none.hidden = shown > 0
+}
 let MarketClass = null
 function marketClass() {
   const AppV2 = foundry?.applications?.api?.ApplicationV2
   if (!AppV2) return null
   if (MarketClass) return MarketClass
-  MarketClass = class LocalMarket extends AppV2 {
+  MarketClass = class Market extends AppV2 {
     static DEFAULT_OPTIONS = {
       id: APP_ID,
       classes: ["pb-market"],
       window: { title: "Market", icon: ICON, resizable: true },
-      position: { width: 640, height: 640 },
+      position: { width: 660, height: 680 },
       actions: {
         buy: function (_ev, t) { this.buy(t.closest("[data-item]")?.dataset.item) },
         sell: function (_ev, t) { this.sell(t.closest("[data-item]")?.dataset.item) },
         sellOwn: function (_ev, t) { this.sellOwn(t.closest("[data-own]")?.dataset.own) },
+        source: function (_ev, t) { this.sourceId = t.dataset.src; this.render() },
       },
     }
-    constructor(options = {}, actor = null) { super(options); this.actorId = actor?.id || myActors()[0]?.id || null }
+    constructor(options = {}, actor = null, sourceId = null) { super(options); this.actorId = actor?.id || myActors()[0]?.id || null; this.sourceId = sourceId; this.q = ""; this.cat = "" }
     get actor() { return game.actors?.get(this.actorId) || null }
-    get title() { return openNow()?.market?.name || "Market" }
+    get source() { const s = marketSource(this.sourceId); this.sourceId = s?.id || null; return s }
+    get title() { return this.source?.name || "Market" }
 
     async _renderHTML() {
-      const o = openNow()
+      const all = marketSources(), m = this.source, actor = this.actor, actors = myActors()
       const el = document.createElement("div")
       el.className = "pb-market-body standard-form"
-      if (!o) { el.innerHTML = `<p class="hint">No market is open right now.</p>`; return el }
-      const m = o.market, actor = this.actor, actors = myActors()
-      const cur = actor?.system?.currency || {}
       const owned = actor ? [...actor.items].filter(i => SELLABLE.includes(i.type)) : []
-      const rowsHtml = m.rows.map(r => {
+      const pays = (bronze, flags) => (m.local ? sellFor(m, bronze) : sellBronze(m, bronze, flags?.[MOD]?.sell))
+      const cells = m.rows.map(r => {
         const have = actor ? ownedFor(owned, r, MOD) : null
-        const soldOut = r.stock === 0
-        const marks = r.marks.map(k => `<i class="pb-mk-mark ${k === "magic" ? "fa-solid fa-wand-sparkles" : k === "attune" ? "fa-solid fa-link" : "fa-solid fa-triangle-exclamation"}" data-tooltip="${esc({ magic: "Magical", attune: "Needs attunement", worn: "Worn" }[k] || k)}" inert></i>`).join("")
-        return `<div class="pb-mk-cell${soldOut ? " is-out" : ""}" data-item="${esc(r.itemId)}">
-          <div class="pb-mk-pic">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : `<i class="fa-solid fa-box" inert></i>`}${marks ? `<span class="pb-mk-marks">${marks}</span>` : ""}</div>
-          <div class="pb-mk-title" data-tooltip="${esc(r.name)}">${esc(r.name)}</div>
-          <div class="pb-mk-price">${esc(moneyText(r.bronze))}${r.stock != null ? ` · <span class="pb-mk-stock">${soldOut ? "sold out" : `${r.stock} left`}</span>` : ""}</div>
-          <div class="pb-mk-bar">
-            <button type="button" class="pb-mk-buy" data-action="buy" ${!actor || soldOut ? "disabled" : ""}>Buy</button>
-            <button type="button" class="pb-mk-sell" data-action="sell" ${!actor || !m.buys || !have ? "disabled" : ""} data-tooltip="${m.buys ? (have ? `Sell yours for ${esc(moneyText(sellFor(m, r.bronze)))}` : "You don't have one") : "This market doesn't buy"}">Sell</button>
-          </div>
-        </div>`
+        return cellHTML(r, { buy: !!actor, sell: !!(actor && m.buys && have), sellTip: m.buys ? (have ? (r.ask ? "Sell yours — the price depends on the region" : `Sell yours for ${moneyText(m.local ? sellFor(m, r.bronze, r.sell) : (r.sell ?? sellBronze(m, r.bronze, r.sellFlag)))}`) : "You don't have one") : "This market doesn't buy" })
       }).join("")
       const listed = new Set(m.rows.map(r => ownedFor(owned, r, MOD)?.id).filter(Boolean))
       const others = m.buys ? owned.filter(i => !listed.has(i.id) && !i.system?.equipped) : []
+      const hint = m.local ? [m.area, m.note].filter(Boolean).join(" — ") : (marketRegions().length ? "Everything in the item library. Prices follow the region you're in; with no region picked, items priced by region ask when you buy." : "Everything in the item library, at its list price.") + " Sells back at half unless the item or region says otherwise."
       el.innerHTML = `
         <header class="pb-mk-head">
           ${actors.length > 1 ? `<select name="actor" aria-label="Buying as">${actors.map(a => `<option value="${a.id}" ${a.id === this.actorId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>` : `<b>${esc(actor?.name || "No character")}</b>`}
-          <span class="pb-mk-purse" data-tooltip="${esc(o.rateText || "")}"><i class="fa-solid fa-coins" inert></i> ${esc(actor ? purseText(cur) : "—")}</span>
+          ${m.local ? "" : regionHTML()}
+          <span class="pb-mk-purse" data-tooltip="${esc(m.rateText || "")}"><i class="fa-solid fa-coins" inert></i> ${esc(actor ? purseText(actor.system?.currency || {}) : "—")}</span>
         </header>
-        ${m.area || m.note ? `<p class="hint">${esc([m.area, m.note].filter(Boolean).join(" — "))}</p>` : ""}
+        ${all.length > 1 ? `<nav class="pb-mk-src" aria-label="Markets">${all.map(s => `<a class="pb-mk-srcitem${s.id === m.id ? " active" : ""}" data-action="source" data-src="${esc(s.id)}"><i class="${s.local ? "fa-solid fa-store" : "fa-solid fa-scale-balanced"}" inert></i> ${esc(s.name)}</a>`).join("")}</nav>` : ""}
+        ${hint ? `<p class="hint">${esc(hint)}</p>` : ""}
         ${!actor ? `<p class="hint">You need a character of your own to trade.</p>` : ""}
-        <div class="pb-mk-grid">${rowsHtml || `<p class="hint">Nothing for sale.</p>`}</div>
-        ${others.length ? `<h4 class="pb-mk-h">Sell something else</h4><ol class="pb-mk-own">${others.map(i => `<li data-own="${i.id}"><img src="${esc(i.img)}" alt=""><span>${esc(i.name)}${(i.system?.quantity ?? 1) > 1 ? ` ×${i.system.quantity}` : ""}</span><span class="pb-mk-price">${esc(moneyText(sellFor(m, priceBronze(i.system?.price))))}</span><button type="button" class="pb-mk-sell" data-action="sellOwn">Sell</button></li>`).join("")}</ol>` : ""}`
+        ${m.local ? "" : findHTML(m.rows, this.q, this.cat)}
+        <div class="pb-mk-grid">${cells}<p class="hint pb-mk-none" ${m.rows.length ? "hidden" : ""}>${m.rows.length ? "Nothing matches." : "Nothing for sale."}</p></div>
+        ${others.length ? `<h4 class="pb-mk-h">Sell something else</h4><ol class="pb-mk-own">${others.map(i => `<li data-own="${i.id}"><img src="${esc(i.img)}" alt=""><span>${esc(i.name)}${(i.system?.quantity ?? 1) > 1 ? ` ×${i.system.quantity}` : ""}</span><span class="pb-mk-price">${esc(moneyText(pays(priceBronze(i.system?.price), i.flags)))}</span><button type="button" class="pb-mk-sell" data-action="sellOwn">Sell</button></li>`).join("")}</ol>` : ""}`
       return el
     }
     _replaceHTML(result, content) {
       content.replaceChildren(result)
       result.querySelector("select[name=actor]")?.addEventListener("change", (e) => { this.actorId = e.target.value; this.render() })
+      wireRegion(result)
+      const q = result.querySelector("input[name=pbq]"), cat = result.querySelector("select[name=pbcat]")
+      const find = () => { this.q = q?.value || ""; this.cat = cat?.value || ""; applyFind(result, this.q, this.cat) }
+      q?.addEventListener("input", find); cat?.addEventListener("change", find)
+      if (q || cat) applyFind(result, this.q, this.cat)
     }
     _onRender(...a) { super._onRender?.(...a); const t = this.window?.title; if (t) t.textContent = this.title }
 
     async buy(itemId) {
-      const o = openNow(), actor = this.actor
-      const row = o?.market.rows.find(r => r.itemId === itemId)
-      const data = o?.items?.[itemId]
-      if (!row || !data || !actor?.isOwner) return
-      if (row.stock === 0) return ui.notifications?.warn(`${row.name} is sold out.`)
-      const next = pay(actor.system?.currency, row.bronze)
-      if (!next) return ui.notifications?.warn(`${actor.name} can't afford ${row.name} (${moneyText(row.bronze)}).`)
-      const have = stacks(data.type) ? ownedFor([...actor.items], row, MOD) : null
-      await actor.update({ "system.currency.gp": next.gp, "system.currency.sp": next.sp, "system.currency.cp": next.cp })
-      if (have) await have.update({ "system.quantity": (have.system?.quantity ?? 1) + 1 })
-      else {
-        const d = foundry.utils.deepClone(data)
-        d.system = { ...(d.system || {}), quantity: 1, equipped: false }
-        d.flags = { ...(d.flags || {}), [MOD]: { ...(d.flags?.[MOD] || {}), defId: itemId } }
-        await actor.createEmbeddedDocuments("Item", [d])
-      }
-      ui.notifications?.info(`${actor.name} bought ${row.name} for ${moneyText(row.bronze)}.`)
-      tellDeal({ kind: "buy", marketId: o.market.id, itemId, name: row.name, actor: actor.name, bronze: row.bronze })
+      const r = await buyFrom(this.source, itemId, this.actor)
+      if (r === "poor") flashPurse(this.element)
     }
     async sell(itemId) {
-      const o = openNow(), actor = this.actor
-      const row = o?.market.rows.find(r => r.itemId === itemId)
-      if (!row || !actor?.isOwner || !o.market.buys) return
+      const m = this.source, actor = this.actor
+      const row = m?.rows.find(r => r.itemId === itemId)
+      if (!row || !actor?.isOwner || !m.buys) return
       const have = ownedFor([...actor.items].filter(i => SELLABLE.includes(i.type)), row, MOD)
-      if (!have) return ui.notifications?.warn(`${actor.name} has no ${row.name} to sell.`)
-      await this.#sellOne(o, actor, have, sellFor(o.market, row.bronze), itemId)
+      if (!have) return
+      if (m.local) return sellOne(m, actor, have, sellFor(m, row.bronze, row.sell), itemId, row.used)
+      let c = row
+      if (row.ask) { c = await askPrice(row, "Sell"); if (!c) return }
+      await sellOne(m, actor, have, c.sell ?? sellBronze(m, c.bronze, row.sellFlag), itemId, c.used ?? null)
     }
     async sellOwn(id) {
-      const o = openNow(), actor = this.actor
+      const m = this.source, actor = this.actor
       const it = actor?.items.get(id)
-      if (!it || !actor.isOwner || !o?.market.buys) return
-      await this.#sellOne(o, actor, it, sellFor(o.market, priceBronze(it.system?.price)), null)
-    }
-    async #sellOne(o, actor, it, amount, itemId) {
-      const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: `Sell ${it.name}?` }, content: `<p>${esc(o.market.name)} pays <b>${esc(moneyText(amount))}</b> for one ${esc(it.name)}.</p>` }).catch(() => false)
-      if (!ok) return
-      const q = it.system?.quantity ?? 1
-      if (q > 1) await it.update({ "system.quantity": q - 1 })
-      else await it.delete()
-      const next = receive(actor.system?.currency, amount)
-      await actor.update({ "system.currency.gp": next.gp, "system.currency.sp": next.sp, "system.currency.cp": next.cp })
-      ui.notifications?.info(`${actor.name} sold ${it.name} for ${moneyText(amount)}.`)
-      tellDeal({ kind: "sell", marketId: o.market.id, itemId: itemId || "", name: it.name, actor: actor.name, bronze: amount })
+      if (it && actor.isOwner && m?.buys) await sellOne(m, actor, it, m.local ? sellFor(m, priceBronze(it.system?.price)) : sellBronze(m, priceBronze(it.system?.price), it.flags?.[MOD]?.sell), null)
     }
   }
   return MarketClass
 }
 
-export function showMarket(actor = null) {
-  if (!openNow()) { ui.notifications?.info("No market is open right now."); return null }
+/** Open the market window (any time — the General market is always there). `sourceId` picks the tab. */
+export function showMarket(actor = null, sourceId = null) {
   const C = marketClass()
   if (!C) return null
   const open = foundry.applications.instances?.get?.(APP_ID)
-  if (open) { if (actor) open.actorId = actor.id; open.render({ force: true }); open.bringToFront?.(); return open }
-  const app = new C({}, actor)
+  if (open) { if (actor) open.actorId = actor.id; if (sourceId) open.sourceId = sourceId; open.render({ force: true }); open.bringToFront?.(); return open }
+  const app = new C({}, actor, sourceId)
   app.render({ force: true })
   return app
 }
-function hideMarket() { foundry.applications.instances?.get?.(APP_ID)?.close() }
+function hideMarket() { foundry.applications.instances?.get?.(APP_ID)?.render() }   // the local market closed: back to General
 
 // ── the GM's list (Items sidebar) ─────────────────────────────
 let ListClass = null
@@ -228,7 +354,7 @@ function listClass() {
       actions: {
         open: async function (_ev, t) { try { await openMarket(t.closest("[data-id]")?.dataset.id) } catch (e) { ui.notifications?.warn(e.message) } this.render() },
         close: async function () { try { await closeMarket() } catch (e) { ui.notifications?.warn(e.message) } this.render() },
-        view: function () { showMarket() },
+        view: function () { showMarket(null, openNow()?.market?.id) },
       },
     }
     async _renderHTML() {
@@ -279,7 +405,7 @@ function onSheet(app, html) {
   const host = root.querySelector(".pb-ip-bar") || root.querySelector('.tab[data-tab="inventory"]') || root.querySelector('section[data-tab="inventory"]')
   if (!host) return
   const b = button("Market", "pb-item-panel-open pb-mk-sheetbtn")
-  b.dataset.tooltip = openNow() ? `${openNow().market.name} is open` : "No market is open right now"
+  b.dataset.tooltip = openNow() ? `Open the market — ${openNow().market.name} is open too` : "Open the market"
   b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); showMarket(actor) })
   host.prepend(b)
 }
@@ -295,23 +421,28 @@ function paintPurse() {
   if (!el) {
     el = document.createElement("button")
     el.type = "button"; el.id = "pb-purse"
-    el.addEventListener("click", () => (openNow() ? showMarket(game.user.character) : game.user.character?.sheet?.render(true)))
+    el.addEventListener("click", () => showMarket(game.user.character))
     const bar = document.getElementById("hotbar")
     if (bar?.parentElement) bar.parentElement.insertBefore(el, bar); else document.body.append(el)
   }
   const cur = actor.system?.currency || {}
   const text = isAlbuna(actor, MOD) ? purseText(cur) : (["pp", "gp", "ep", "sp", "cp"].map(k => (cur[k] ? `${cur[k]} ${k}` : "")).filter(Boolean).join(" · ") || "no coins")
   el.innerHTML = `<i class="fa-solid fa-coins" inert></i> <span>${esc(text)}</span>${openNow() ? ` <span class="pb-purse-open">· ${esc(openNow().market.name)} is open</span>` : ""}`
-  el.dataset.tooltip = openNow() ? "Open the market" : `${actor.name}'s money — open the sheet`
+  el.dataset.tooltip = `${actor.name}'s money — open the market`
 }
 
 Hooks.once("init", () => {
   game.settings.register(MOD, "markets", { scope: "client", config: false, type: Object, default: {} })
+  // RealmScreen's region names + today's world day (for regional prices) — every player reads them
+  const regionChanged = () => { foundry.applications.instances?.get?.(APP_ID)?.render(); Hooks.callAll(`${MOD}.marketRegion`) }
+  game.settings.register(MOD, "marketWorld", { scope: "world", config: false, type: Object, default: {}, onChange: regionChanged })
+  // the region this browser's shopper says they're in ("" = not said: items with more than one price ask)
+  game.settings.register(MOD, "marketRegion", { scope: "client", config: false, type: String, default: "", onChange: regionChanged })
   game.settings.register(MOD, "openMarket", {
     scope: "world", config: false, type: Object, default: {},
     onChange: () => {
       const app = foundry.applications.instances?.get?.(APP_ID)
-      if (!openNow()) app?.close(); else app?.render()
+      app?.render()   // the local market opened / closed: its tab comes and goes
       paintPurse()
     },
   })
@@ -320,7 +451,7 @@ Hooks.once("ready", () => {
   try {
     game.socket?.on(CHANNEL, (m) => {
       if (!m || typeof m.t !== "string") return
-      if (m.t === "market.show") showMarket()
+      if (m.t === "market.show") showMarket(null, m.id || null)
       else if (m.t === "market.hide") hideMarket()
       else if (m.t === "market.deal") onDeal(m)
     })

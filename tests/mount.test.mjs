@@ -182,3 +182,19 @@ test("weights and fallback spaces", () => {
   assert.equal(totalWeight([{ weight: 2, qty: 10 }, { weight: 25, qty: 1 }]), 45)
   assert.equal(spacesByWeight(2, 10), 4); assert.equal(spacesByWeight(0, 1), 1)
 })
+
+import { fitsMount } from "../scripts/mount-model.js"
+test("Market tab: what a mount / vehicle can use", () => {
+  const flagged = { name: "Side Harness", type: "equipment", system: { type: { value: "vehicle" } }, flags: { "pendant-bridge": { tack: { fits: ["lside", "rside"] }, tags: ["Mounts & tack"] } } }
+  assert.equal(fitsMount("ridingHorse", flagged), "Side")
+  assert.equal(fitsMount("ridingHorse", { name: "Saddle, Riding" }), "Back")
+  assert.equal(fitsMount("ridingHorse", { name: "Feed", flags: { "pendant-bridge": { tags: ["Mounts & tack"] } } }), "For the animal")
+  assert.equal(fitsMount("mule", { name: "Horseshoes (set of 4)" }), "For the animal")
+  assert.equal(fitsMount("ridingHorse", { name: "Longsword", type: "weapon" }), null)
+  // carts / boats: vehicle parts, never tack
+  assert.equal(fitsMount("wagon", flagged), null)
+  assert.equal(fitsMount("wagon", { name: "Saddlebags" }), null)
+  assert.equal(fitsMount("wagon", { name: "Spare Wheel", type: "equipment", system: { type: { value: "vehicle" } } }), "Vehicle part")
+  assert.equal(fitsMount("rowboat", { name: "Ballista", type: "weapon", system: { type: { value: "siege" } } }), "Mounted weapon")
+  assert.equal(fitsMount("cart", { name: "Rope", type: "loot" }), null)
+})

@@ -72,6 +72,29 @@ export function tackOf(item) {
   return null
 }
 
+// The mount's Market tab: what in a market this kind can actually use. Animals → tack (a tack flag or a
+// tack name) and anything the library tags "Mounts & tack" (feed, horseshoes, grooming…). Carts and
+// boats → vehicle parts (dnd5e equipment of type "vehicle" that isn't tack) and siege weapons.
+const TAGGED_TACK = /mounts?\s*(&|and)\s*tack/i
+const ANIMAL_CARE = /\b(feed|fodder|oats|horseshoes?|grooming|horse blanket|nosebag)\b/i
+const VEHICLE_TAG = /\b(vehicle|ship|boat|wagon|cart)\b/i
+/** Item data (market row's item) → what it's for on a mount of `kind` ("Back", "Vehicle part"…) or null. */
+export function fitsMount(kind, item) {
+  const tags = [].concat(item?.flags?.[MOD]?.tags || []).map(String)
+  const tack = tackOf(item)
+  if (isAnimal(kind)) {
+    if (tack?.fits.length) return [...new Set(tack.fits.map(s => SLOTS[s][0].replace(/^(Left|Right) side$/, "Side")))].join(" / ")
+    if (tags.some(t => TAGGED_TACK.test(t)) || ANIMAL_CARE.test(String(item?.name || ""))) return "For the animal"
+    return null
+  }
+  if (!KINDS[kind] || tack || tags.some(t => TAGGED_TACK.test(t))) return null
+  const sub = item?.system?.type?.value
+  if (item?.type === "equipment" && sub === "vehicle") return "Vehicle part"
+  if (item?.type === "weapon" && sub === "siege") return "Mounted weapon"
+  if (tags.some(t => VEHICLE_TAG.test(t))) return "Vehicle part"
+  return null
+}
+
 export const abilityMod = (score) => Math.floor(((Number(score) || 10) - 10) / 2)
 
 /** The size one step up (Beast of Burden / Powerful Build). */
