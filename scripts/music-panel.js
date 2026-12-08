@@ -31,7 +31,7 @@ import { listenHtml, listenState, onListenChange, onListenSocket, setListening, 
 
 const MOD = "pendant-bridge"
 const CHANNEL = `module.${MOD}`
-const SHOW_KEY = `${MOD}.musicPanelFoundry`      // "1" = this window shows Foundry's playlists
+const SHOW_KEY = `${MOD}.musicPanelFoundry`      // "1" = this tab shows Foundry's playlists — until it's closed or reloaded
 
 let sender = null
 /** main.js hands over its send (only the linked window's reaches RealmScreen). */
@@ -39,8 +39,11 @@ export function setMusicSender(fn) { sender = typeof fn === "function" ? fn : nu
 
 let state = null                                 // { tracks, requests, auto } from RealmScreen
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
-const showFoundry = () => { try { return localStorage.getItem(SHOW_KEY) === "1" } catch { return false } }
-const setShowFoundry = (on) => { try { localStorage.setItem(SHOW_KEY, on ? "1" : "0") } catch { /* private mode */ } }
+// RealmScreen music is what the Playlists tab opens on, every time: flipping to Foundry's playlists lasts
+// only until this tab is reloaded or closed (sessionStorage; the old remembered-forever key is dropped).
+try { localStorage.removeItem(SHOW_KEY) } catch { /* private mode */ }
+const showFoundry = () => { try { return sessionStorage.getItem(SHOW_KEY) === "1" } catch { return false } }
+const setShowFoundry = (on) => { try { sessionStorage.setItem(SHOW_KEY, on ? "1" : "0") } catch { /* private mode */ } }
 const emit = (msg) => { try { game.socket?.emit(CHANNEL, msg) } catch { /* socket not ready */ } }
 const isGM = (id) => { try { return !!game.users?.get?.(id)?.isGM } catch { return false } }
 const nameOf = (id) => { try { return game.users?.get?.(id)?.name || "Someone" } catch { return "Someone" } }
@@ -50,7 +53,7 @@ const newAid = () => `${game.user?.id || "u"}-${Date.now().toString(36)}-${Math.
 const linkLabel = (url) => { try { const u = new URL(url); return u.hostname.replace(/^www\./, "") + (u.pathname.length > 1 ? u.pathname.slice(0, 18) + (u.pathname.length > 18 ? "…" : "") : "") } catch { return String(url || "") } }
 
 const HOW_LABEL = { swap: "Swap", queue: "Queue" }
-export function panelHtml(s, { gm = false, me = null, listen = null } = {}) {
+export function panelHtml(s, { gm = false, me = null, listen = null, live = true } = {}) {
   const tracks = Array.isArray(s?.tracks) ? s.tracks : []
   const allReqs = Array.isArray(s?.requests) ? s.requests : []
   const queue = Array.isArray(s?.queue) ? s.queue : []
@@ -61,14 +64,14 @@ export function panelHtml(s, { gm = false, me = null, listen = null } = {}) {
       // Pause only where it really works: files always, a web page only when its player can be paused.
       const pause = t.canPause === false ? ""
         : t.paused
-          ? `<button type="button" class="icon fa-solid fa-play" data-pbm="play" data-tooltip="Resume" aria-label="Resume ${esc(t.name)}"></button>`
-          : `<button type="button" class="icon fa-solid fa-pause" data-pbm="pause" data-tooltip="Pause" aria-label="Pause ${esc(t.name)}"></button>`
+          ? `<button type="button" class="icon fa-solid fa-play" data-pbm="play" data-tooltip="Resume for everyone" aria-label="Resume ${esc(t.name)} for everyone"></button>`
+          : `<button type="button" class="icon fa-solid fa-pause" data-pbm="pause" data-tooltip="Pause for everyone" aria-label="Pause ${esc(t.name)} for everyone"></button>`
       return `<li class="pb-music-track${t.paused ? " pb-music-paused" : ""}" data-id="${esc(t.id)}" style="--pct:${pct}%">` +
         `<div class="pb-music-tile" inert><i class="fa-solid ${t.paused ? "fa-pause" : t.web ? "fa-globe" : "fa-music"}"></i>${t.paused ? "" : `<span class="pb-music-eq"><i></i><i></i><i></i></span>`}</div>` +
         `<div class="pb-music-main"><span class="pb-music-name" title="${esc(t.name)}">${esc(t.name)}</span>` +
-        `<div class="pb-music-vol"><input type="range" min="0" max="100" step="1" value="${pct}" data-pbm="vol" aria-label="Volume of ${esc(t.name)}">` +
+        `<div class="pb-music-vol"><input type="range" min="0" max="100" step="1" value="${pct}" data-pbm="vol" data-tooltip="Volume for everyone" aria-label="Volume of ${esc(t.name)} for everyone">` +
         `<span class="pb-music-pct">${t.paused ? `<span class="pb-music-tag">Paused</span>` : `${pct}%`}</span></div></div>` +
-        `<div class="pb-music-btns">${pause}<button type="button" class="icon fa-solid fa-stop" data-pbm="stop" data-tooltip="Stop" aria-label="Stop ${esc(t.name)}"></button></div></li>`
+        `<div class="pb-music-btns">${pause}<button type="button" class="icon fa-solid fa-stop" data-pbm="stop" data-tooltip="Stop for everyone" aria-label="Stop ${esc(t.name)} for everyone"></button></div></li>`
     }).join("")}</ol>`
     : `<div class="pb-music-empty"><i class="fa-solid fa-volume-xmark" inert></i><p>Nothing is playing.</p></div>`
 
@@ -110,9 +113,19 @@ export function panelHtml(s, { gm = false, me = null, listen = null } = {}) {
       `<li class="pb-music-req pb-music-mine"><div class="pb-music-req-text"><span><i class="fa-solid fa-hourglass-half" inert></i>${esc(linkLabel(r.url))}${HOW_LABEL[r.how] ? `<span class="pb-music-how">${HOW_LABEL[r.how]}</span>` : ""}</span></div></li>`).join("")}</ol>`
   }
 
+  // Two clearly separate parts: what only changes your own ears, and what changes the music for the whole table.
+  const mine = listen
+    ? `<section class="pb-music-zone pb-music-zone-mine"><h4 class="pb-music-zone-h"><i class="fa-solid fa-headphones" inert></i> Just for you</h4>` +
+      listenHtml(listen, esc) + `<p class="hint">Only changes what you hear.</p></section>`
+    : ""
+  const all = `<section class="pb-music-zone pb-music-zone-all"><h4 class="pb-music-zone-h"><i class="fa-solid fa-users" inert></i> For everyone</h4>` +
+    (live
+      ? `<p class="hint">${gm ? "Changes here are heard by the whole table." : "Changes here are heard by the whole table — your GM sees who did it."}</p>` + list + upNext + add + reqs
+      : `<div class="pb-music-empty"><i class="fa-solid fa-plug-circle-xmark" inert></i><p>RealmScreen isn’t connected.</p></div>`) +
+    `</section>`
   return `<header class="pb-music-head"><h3><i class="fa-solid fa-music" inert></i> RealmScreen music</h3>` +
     `<button type="button" class="icon fa-solid fa-list" data-pbm="foundry" data-tooltip="Foundry’s playlists" aria-label="Show Foundry’s playlists"></button></header>` +
-    (listen ? listenHtml(listen, esc) : "") + list + upNext + add + reqs
+    mine + all
 }
 
 // ── talking to RealmScreen ────────────────────────────────────
@@ -224,8 +237,7 @@ function place(root) {
   let back = root.querySelector(":scope > .pb-music-back")
   const on = realmLive()
   const foundryView = showFoundry()
-  root.classList.toggle("pb-music-on", on && !foundryView)
-  if (!on) { box?.remove(); back?.remove(); return }
+  root.classList.toggle("pb-music-on", !foundryView)
   if (foundryView) {
     box?.remove()
     if (!back) {
@@ -250,7 +262,7 @@ function place(root) {
     box.addEventListener("pointerdown", (e) => { if (e.target?.dataset?.pbm === "vol" || e.target?.dataset?.pbm === "lvol") dragging = true })
     root.prepend(box)
   } else if (busy(box)) return
-  box.innerHTML = panelHtml(state, { gm: !!game.user?.isGM, me: game.user?.id || null, listen: listenState() })
+  box.innerHTML = panelHtml(on ? state : null, { gm: !!game.user?.isGM, me: game.user?.id || null, listen: listenState(), live: on })
 }
 
 const roots = () => document.querySelectorAll("#playlists, #playlists-popout .window-content, .playlists-sidebar")

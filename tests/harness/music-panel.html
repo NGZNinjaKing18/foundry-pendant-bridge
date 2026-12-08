@@ -43,7 +43,7 @@ body { margin: 0; background: #0d100c; color: #ddd; font: 14px/1.4 var(--font-pr
 <div id="bar">
   <strong>Music panel harness</strong>
   <span>Theme</span><select id="theme"><option>dark</option><option>light</option></select>
-  <span>Tracks</span><select id="data"><option value="full">Playing, asking, queued</option><option value="empty">Nothing playing</option></select>
+  <span>Tracks</span><select id="data"><option value="full">Playing, asking, queued</option><option value="empty">Nothing playing</option><option value="off">RealmScreen not connected</option></select>
 </div>
 <div id="stage"></div>
 <script type="module">
@@ -68,9 +68,10 @@ const FULL = {
 const EMPTY = { tracks: [], requests: [], queue: [], auto: false }
 const draw = () => {
   const theme = document.getElementById('theme').value
-  const s = document.getElementById('data').value === 'full' ? FULL : EMPTY
+  const pick = document.getElementById('data').value, live = pick !== 'off'
+  const s = pick === 'full' ? FULL : pick === 'empty' ? EMPTY : null
   const col = (title, html) => `<div class="col"><h2>${title} — ${theme}</h2><section class="sidebar theme-${theme}"><div class="pb-music-on" style="display:flex;flex-direction:column;flex:1;min-height:0"><div class="pb-music">${html}</div></div></section></div>`
-  document.getElementById('stage').innerHTML = col('GM', panelHtml(s, { gm: true, me: 'u-gm' })) + col('Player (Rose)', panelHtml(s, { gm: false, me: 'u-p1' }))
+  document.getElementById('stage').innerHTML = col('GM', panelHtml(s, { gm: true, me: 'u-gm', live, listen: { on: false, status: 'off', vol: null } })) + col('Player (Rose)', panelHtml(s, { gm: false, me: 'u-p1', live, listen: { on: true, status: live ? 'on' : 'idle', vol: '1.3' } }))
   for (const r of document.querySelectorAll('input[type=range][data-pbm=vol]')) r.addEventListener('input', () => {
     const tr = r.closest('.pb-music-track'); const pct = tr?.querySelector('.pb-music-pct'); if (pct && !tr.classList.contains('pb-music-paused')) pct.textContent = r.value + '%'
     tr?.style.setProperty('--pct', r.value + '%')

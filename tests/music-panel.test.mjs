@@ -80,3 +80,24 @@ test("the GM sees what a player chose; Up next lists the queue, Play next is the
   assert.doesNotMatch(p, /data-pbm="next"/)
   assert.equal((p.match(/data-pbm="unqueue"/g) || []).length, 1, "only your own")
 })
+
+test("two clear parts: 'Just for you' (own ears) first, then 'For everyone' (the table's music)", () => {
+  const listen = { on: true, status: "on", vol: "0.8" }
+  const p = music.panelHtml(state, { gm: false, me: "p1", listen })
+  const mineAt = p.indexOf("Just for you"), allAt = p.indexOf("For everyone")
+  assert.ok(mineAt > 0 && allAt > mineAt)
+  assert.ok(p.indexOf('data-pbm="listen"') > mineAt && p.indexOf('data-pbm="listen"') < allAt, "your switch is in your part")
+  assert.ok(p.indexOf('data-pbm="vol"') > allAt, "track volumes are in everyone's part")
+  assert.match(p, /Only changes what you hear/)
+  assert.match(p, /heard by the whole table — your GM sees who did it/)
+  assert.match(p, /data-tooltip="Stop for everyone"/)
+  assert.match(p, /data-tooltip="Volume for everyone"/)
+  assert.doesNotMatch(music.panelHtml(state, { gm: true, listen }), /your GM sees/)
+})
+
+test("not connected: the panel still opens (your part works), everyone's part says RealmScreen isn't connected", () => {
+  const p = music.panelHtml(null, { gm: false, listen: { on: true, status: "idle", vol: null }, live: false })
+  assert.match(p, /Just for you/)
+  assert.match(p, /RealmScreen isn’t connected/)
+  assert.doesNotMatch(p, /pb-music-add/)
+})
