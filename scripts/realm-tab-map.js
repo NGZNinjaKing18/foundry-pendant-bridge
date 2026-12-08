@@ -1,6 +1,7 @@
 // ──────────────────────────────────────────────────────────────
 // Realm Screen tab › Map — the GM's map controls in the sidebar (the user's sketch, 2026-12-08).
 //
+//   Movement     the big button: the GM's people-movement mode (scripts/movement.js) takes the screen over
 //   top row      Views (Grid / Borders / Roads — this account only, scripts/my-view.js) + Resync (trips.js)
 //   Map views    a category that folds: which view players see, Show me everything, the three Off / DM / All
 //                switches (light & weather, town cards, nested-map zoom), name sizes (+ each nation's, folded),
@@ -21,6 +22,7 @@ import { doorSize, doorLock, previewDoorLook, endDoorPreview } from "./scene-doo
 import { SEE, seeing, toggleSee } from "./my-view.js"
 import { resync } from "./trips.js"
 import { realmLive } from "./live.js"
+import { setMovement } from "./movement.js"
 
 const MOD = "pendant-bridge"
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
@@ -123,6 +125,7 @@ function nationsHtml(scene) {
 function toolsHtml() {
   const live = realmLive()
   return `<div class="pb-rs-tools">
+    <button type="button" class="pb-rs-btn pb-rs-move" data-rs="movement" data-tooltip="Find anyone, send them somewhere, look at any day" ${live ? "" : "disabled"}><i class="fa-solid fa-route"></i><span>Movement</span><i class="fa-solid fa-chevron-right pb-rs-move-go"></i></button>
     <h4>Views <em>only you</em></h4>
     <div class="pb-rs-row">
         <div class="pb-rs-see" role="group" aria-label="Views">${SEE.map(s => {
@@ -181,6 +184,7 @@ async function onClick(ev) {
   const { rs, key, id } = b.dataset
   if (rs === "fold") { setOpen(b.dataset.cat, !isOpen(b.dataset.cat)); return redrawRealmTab("map") }
   if (rs === "see") { await toggleSee(key).catch(warn); return redrawRealmTab("map") }
+  if (rs === "movement") return setMovement(true)
   if (rs === "resync") { resync(); return ui.notifications?.info("Putting everyone back where RealmScreen has them.") }
   if (rs === "mode") return game.settings.set(MOD, key, b.dataset.val).catch(warn)
   if (rs === "reset") { const s = SLIDERS[key]; if (s) return game.settings.set(MOD, key, s.def).catch(warn); return }

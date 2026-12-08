@@ -3,9 +3,10 @@
 //
 // While RealmScreen is connected (live.js), every user gets one more control
 // set under Foundry's own (Tokens, Drawings, …), drawn as a DM screen. Its
-// tools are RealmScreen's player tools: "Plan a trip" (the GM's switch — scripts/trips.js),
-// "Theorize a trip" (everyone — scripts/theorize.js),
-// "Campaigns" (scripts/campaigns.js), "Scene door" + "Show scene doors" (GM, scripts/scene-doors.js) and "Views" (scripts/my-view.js, the eye — players only). Not connected = the control isn't there at all.
+// tools are RealmScreen's: "Campaigns" (scripts/campaigns.js), "Scene door" + "Show scene doors" (GM,
+// scripts/scene-doors.js), "Sent from RealmScreen" (GM) and "Views" (scripts/my-view.js, the eye — players
+// only). Not connected = the control isn't there at all. "Plan a trip" and "Theorize a trip" were removed
+// 2026-12-08: the GM's Movement mode (scripts/movement.js) replaced both.
 // The GM's Resync, Views and Map views live in the Realm Screen sidebar tab › Map since 2026-12-08
 // (scripts/realm-tab-map.js, loaded from here).
 //
@@ -17,9 +18,7 @@ import { realmLive } from "./live.js"
 import { openCampaigns } from "./campaigns.js"
 import { openSentList } from "./mapviews-ui.js"
 import { openMyView } from "./my-view.js"
-import { planTripsOn, setPlanTrips } from "./trips.js"
 import {} from "./realm-tab-map.js"      // the GM's Realm Screen tab › Map (Views, Resync, Map views)
-import { theorizeOn, setTheorize } from "./theorize.js"
 import { setPlacing, doorsShown, setDoorsShown } from "./scene-doors.js"
 
 const NAME = "realmscreen"
@@ -33,28 +32,6 @@ export function realmControl() {
     icon: "pb-dm-screen",             // styles/pendant-bridge.css draws assets/dm-screen.svg
     visible: true,
     tools: {
-      // The GM's switch (scripts/trips.js): on = dropping one of RealmScreen's people opens a trip card;
-      // off = tokens move freely until Resync (or the next date / hour change) puts them back.
-      planTrip: {
-        name: "planTrip",
-        order: 0,
-        title: "Plan a trip (on: a dropped token plans a trip in RealmScreen · off: move tokens freely)",
-        icon: "fa-solid fa-route",
-        toggle: true,
-        active: planTripsOn(),
-        visible: !!game.user?.isGM,
-        onChange: (_event, active) => { setPlanTrips(!!active) },
-      },
-      // Everyone's (scripts/theorize.js): draw a possible route from a token you control, RealmScreen prices it.
-      theorize: {
-        name: "theorize",
-        order: 0.75,
-        title: "Theorize a trip — draw a route from a token and see what it would take",
-        icon: "fa-solid fa-draw-polygon",
-        toggle: true,
-        active: theorizeOn(),
-        onChange: (_event, active) => { setTheorize(!!active) },
-      },
       campaigns: {
         name: "campaigns",
         order: 1,

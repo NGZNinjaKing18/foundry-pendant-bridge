@@ -1,29 +1,23 @@
 // ──────────────────────────────────────────────────────────────
-// Theorize a trip — draw a possible route from a token and see what it would take (pendant-home
-// _handoffs/theorize-trip-mockup.html, approved 2026-11-02).
+// Route drawing — the Movement card's "Draw the route" (scripts/movement.js). It grew out of "Theorize a
+// trip" (2026-11-02, removed 2026-12-08 when Movement replaced it): the same line, now only the GM's, and it
+// hands its path back to the card instead of opening its own.
 //
-// Start from a token you control (the GM: any): its right-click HUD button, the "Theorize a trip" key
-// (Shift+R to start; Configure Controls), or RealmScreen controls › Theorize a trip and a click on the token. A line
-// follows the cursor. Click (or F, as Foundry's own ruler) to bend it. Hover a road and it lights up; click ON it
-// and the line locks to it and follows it as you move (click on the road again = a stop, stay on it; click off it
-// = leave the road there). Drag a corner to move it. Right-click, Alt+F or Backspace takes back the last click;
-// double-click or Enter finishes; Esc cancels. Pace + rushing: the bar at the bottom (or 1 / 2 / 3, R).
+// drawRoute({ origin, sceneId, key, name, pace, onDone, onCancel }): a line follows the cursor from `origin`.
+// Click (or F) to bend it. Hover a road and it lights up; click ON it and the line locks to it and follows it
+// (click on the road again = a stop, stay on it; click off it = leave the road there). Drag a corner to move
+// it. Right-click, Alt+F or Backspace takes back the last click; double-click or Enter finishes; Esc cancels.
+// Pace + rushing: the bar at the bottom (or 1 / 2 / 3, R).
 //
 // RealmScreen prices the line as it lies (`trip.line`: painted ground, roads on it, water, the map's own
-// cell size) and hands back the roads to snap to (`trip.roads` — a player gets only the roads players may
-// see). Foundry never works a trip out. Nothing is saved: the finish card offers Plan this trip (the trip
-// card, going exactly along the line), Show the table (chat) or Just looking.
-//
-// While drawing, everyone else on the scene sees the line live (each viewer's own setting can turn that off
-// for what THEY draw: "Others see my theorized line"), over the module socket: { t: "theo.line" | "theo.clear" }.
+// cell size) and hands back the roads to snap to (`trip.roads`). Foundry never works a trip out.
 // Drawn on canvas.interface (above tokens), in screen-constant widths.
 // ──────────────────────────────────────────────────────────────
 
 import { realmLive } from "./live.js"
-import { askRealm, openTripCard } from "./trips.js"
+import { askRealm } from "./trips.js"
 
 const MOD = "pendant-bridge"
-const CHANNEL = `module.${MOD}`
 const SNAP_PX = 14                 // how close (screen px) a click must be to lock onto a road
 const CLICK_PX = 5                 // a press that moves less than this is a click, not a drag
 const DBL_MS = 230
@@ -32,56 +26,7 @@ const ACCENT = 0xff6400
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
 const hex = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : ACCENT)
 
-// ── the switch ────────────────────────────────────────────────
-let on = false
-export const theorizeOn = () => on
-export function setTheorize(v) {
-  on = !!v
-  S.auto = false
-  if (!on) cancel()
-  hint()
-}
-/** Start from a token without the switch (its HUD button, the key): on for this one line, off again after. */
-export function theorizeFrom(token) {
-  if (!token || !realmLive()) { ui.notifications?.warn("RealmScreen isn’t connected — ask your GM to open it."); return }
-  if (!on) { on = true; S.auto = true }
-  start(token)
-}
-const autoOff = () => { if (S.auto) { S.auto = false; on = false; hint() } }
-Hooks.once("init", () => {
-  game.settings.register(MOD, "theorizeShare", {
-    name: "Others see my theorized line",
-    hint: "While you draw with Theorize a trip, everyone else on the scene sees your line live.",
-    scope: "client", config: true, type: Boolean, default: true,
-  })
-})
-Hooks.once("init", () => {
-  game.keybindings?.register?.(MOD, "theorize", {
-    name: "Theorize a trip",
-    hint: "Draw a possible route from the selected token; RealmScreen prices it.",
-    editable: [{ key: "KeyR", modifiers: ["Shift"] }],
-    onDown: () => {
-      const t = canvas.tokens?.controlled?.[0]
-      if (!t || !realmLive() || S.drawing) return false
-      theorizeFrom(t)
-      return true
-    },
-  })
-})
-// The token HUD (right-click a token): a Theorize button with Foundry's own HUD buttons.
-Hooks.on("renderTokenHUD", (hud, html) => {
-  if (!realmLive()) return
-  const root = html instanceof HTMLElement ? html : html?.[0]
-  const col = root?.querySelector?.(".col.left") || root?.querySelector?.(".left")
-  const token = hud.object
-  if (!col || !token || (!game.user?.isGM && !token.document?.isOwner) || col.querySelector(".pb-theo-hud")) return
-  const b = document.createElement("button")
-  b.type = "button"; b.className = "control-icon pb-theo-hud"; b.dataset.tooltip = "Theorize a trip"
-  b.innerHTML = `<i class="fa-solid fa-draw-polygon"></i>`
-  b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); theorizeFrom(token) })
-  col.appendChild(b)
-})
-const shareOn = () => { try { return game.settings.get(MOD, "theorizeShare") !== false } catch { return true } }
+let on = false                     // a line is being drawn
 
 // ── geometry (scene px) ───────────────────────────────────────
 function dims() {
@@ -159,35 +104,21 @@ function layer() {
   const host = canvas.interface || canvas.controls || canvas.stage
   G = new PIXI.Container()
   G.eventMode = "none"
-  G.others = G.addChild(new PIXI.Graphics())
   G.line = G.addChild(new PIXI.Graphics())
   G.marks = G.addChild(new PIXI.Container())
   host.addChild(G)
   return G
-}
-const others = new Map()          // userId → { pts (norm), color, name }
-function drawOthers() {
-  const g = layer().others, d = dims(), k = 1 / scale()
-  g.clear()
-  if (!d) return
-  for (const [, o] of others) {
-    if (o.sceneId !== canvas.scene?.id || !Array.isArray(o.pts) || o.pts.length < 2) continue
-    const pts = o.pts.map(p => fromNorm(p, d))
-    g.lineStyle({ width: 4 * k, color: hex(o.color), alpha: o.shown ? 0.9 : 0.55, cap: "round", join: "round" })
-    g.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) g.lineTo(p[0], p[1])
-  }
 }
 function draw() {
   const L0 = layer()
   const g = L0.line, k = 1 / scale()
   g.clear()
   L0.marks.removeChildren().forEach(c => c.destroy?.())
-  drawOthers()
-  if (!S.drawing && !S.kept) return
-  const pts = S.kept ? S.kept.pts : fullPath()
+  if (!S.drawing) return
+  const pts = fullPath()
   if (pts.length < 2) return
   const L = lengths(pts)
-  const q = S.kept ? S.kept.quote : (S.quote && S.quote.ver === S.ver ? S.quote : null)
+  const q = S.quote && S.quote.ver === S.ver ? S.quote : null
   // the line: dark under-stroke, then each leg in its tone (or the accent while RealmScreen works it out)
   g.lineStyle({ width: 8 * k, color: 0x111111, alpha: 0.55, cap: "round", join: "round" })
   g.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) g.lineTo(p[0], p[1])
@@ -198,7 +129,7 @@ function draw() {
     g.moveTo(part[0][0], part[0][1]); for (const p of part.slice(1)) g.lineTo(p[0], p[1])
   }
   // corners
-  if (!S.kept) S.pieces.forEach((pc, i) => {
+  S.pieces.forEach((pc, i) => {
     const e = pc.pts[pc.pts.length - 1], can = draggable(i), hot = i === S.hotCorner || i === S.dragging
     g.lineStyle({ width: (hot ? 2.5 : 1.5) * k, color: hot ? ACCENT : 0x111111 }); g.beginFill(0xffffff); g.drawCircle(e[0], e[1], (can ? 6 : 4.5) * k); g.endFill()
   })
@@ -291,10 +222,9 @@ function dock() {
 }
 function hint() {
   const H = el("pb-theo-hint", "pb-theo-hint")
-  if (!on) { H.hidden = true; return }
+  if (!on || !S.drawing) { H.hidden = true; return }
   H.hidden = false
-  H.innerHTML = !S.drawing ? `<i class="fa-solid fa-draw-polygon"></i> <b>Theorize a trip</b> — click a token to start from it`
-    : S.lock ? `Following <b>${esc(S.roads[S.lock.r]?.name || "the road")}</b> — <b>click on it</b> for a stop · <b>click off it</b> to leave · right-click / <kbd>Alt</kbd>+<kbd>F</kbd> back · <kbd>Enter</kbd> done`
+  H.innerHTML = S.lock ? `Following <b>${esc(S.roads[S.lock.r]?.name || "the road")}</b> — <b>click on it</b> for a stop · <b>click off it</b> to leave · right-click / <kbd>Alt</kbd>+<kbd>F</kbd> back · <kbd>Enter</kbd> done`
       : `Click or <kbd>F</kbd> to bend · <b>click a lit road</b> to follow it · drag a corner to move it · right-click / <kbd>Alt</kbd>+<kbd>F</kbd> back · double-click / <kbd>Enter</kbd> done · <kbd>Esc</kbd> cancel`
 }
 
@@ -314,27 +244,16 @@ async function requote() {
   schedule()
   if (S.again || ver !== S.ver) { S.again = false; requote() }
 }
-let shareT = 0
-function share(shown = false) {
-  if (!shareOn() && !shown) return
-  if (shareT && !shown) return                    // (at most every 120 ms while the cursor moves)
-  clearTimeout(shareT)
-  shareT = setTimeout(() => {
-    shareT = 0
-    const d = dims(), pts = S.kept ? S.kept.pts : fullPath()
-    if (!d || pts.length < 2) return
-    try { game.socket?.emit(CHANNEL, { t: "theo.line", user: game.user?.id, color: game.user?.color?.css ?? String(game.user?.color ?? ""), sceneId: S.sceneId, pts: pts.map(p => toNorm(p, d)), shown }) } catch { /* */ }
-  }, shown ? 0 : 120)
-}
-function unshare() { clearTimeout(shareT); shareT = 0; try { game.socket?.emit(CHANNEL, { t: "theo.clear", user: game.user?.id }) } catch { /* */ } }
-function changed() { S.ver++; schedule(); requote(); share() }
+function changed() { S.ver++; schedule(); requote() }
 
 // ── start / click / back / finish / cancel ───────────────────
-async function start(token) {
+/** Start a line from `origin` (scene px). onDone({ path, end, by, hpd, quote }) — path/end in map fractions. */
+export async function drawRoute({ origin, sceneId, key = null, name = "", pace = null, onDone = null, onCancel = null }) {
   const d = dims()
-  if (!d || !realmLive()) { ui.notifications?.warn("RealmScreen isn’t connected — ask your GM to open it."); return }
-  clearKept()
-  Object.assign(S, { drawing: true, token, sceneId: canvas.scene.id, key: token.document.getFlag?.(MOD, "party")?.key || null, name: token.document.name || "", origin: [token.center.x, token.center.y], pieces: [], lock: null, quote: null, error: null, ver: 0 })
+  if (!d || !realmLive()) { ui.notifications?.warn("RealmScreen isn’t connected."); onCancel?.(); return }
+  if (S.drawing) cancel()
+  on = true
+  Object.assign(S, { drawing: true, sceneId: sceneId || canvas.scene.id, key, name, origin: origin.slice(), pieces: [], lock: null, quote: null, error: null, ver: 0, onDone, onCancel, ...(pace ? { pace } : {}) })
   hint(); schedule()
   try {
     const r = await askRealm("roads", { sceneId: S.sceneId, key: S.key })
@@ -388,93 +307,26 @@ function back() {
   hint(); changed()
 }
 export function cancel() {
-  if (S.drawing) unshare()
-  Object.assign(S, { drawing: false, pieces: [], lock: null, cursor: null, client: null, quote: null, error: null, dragging: null, hotCorner: null })
-  autoOff(); hint(); schedule()
+  const was = S.drawing, cb = S.onCancel
+  on = false
+  Object.assign(S, { drawing: false, pieces: [], lock: null, cursor: null, client: null, quote: null, error: null, dragging: null, hotCorner: null, onDone: null, onCancel: null })
+  const view = canvas?.app?.view; if (view) view.style.cursor = ""
+  hint(); schedule()
+  if (was) cb?.()
 }
-// What stays on the board after finishing (until the next line, Esc, or the switch off).
-function clearKept() { if (S.kept) { S.kept = null; unshare() } }
+export const drawingRoute = () => S.drawing
 async function finish() {
   if (!S.drawing || !S.pieces.length) return
   const pts = fullPath(false), d = dims()
   // the final price, for exactly the clicked line (not the cursor's)
-  let q = null, err = null
-  try { q = (await askRealm("line", { sceneId: S.sceneId, key: S.key, path: pts.map(p => toNorm(p, d)), pace: S.pace, hpd: hpd() })).line || null } catch (e) { err = e.message || String(e) }
-  const drop = { sceneId: S.sceneId, key: S.key, name: S.name, by: S.pace, hpd: hpd(), path: pts.map(p => toNorm(p, d)), end: toNorm(pts[pts.length - 1], d) }
-  S.kept = { pts, quote: q }
-  Object.assign(S, { drawing: false, pieces: [], lock: null, cursor: null, client: null, dragging: null, hotCorner: null })
-  autoOff(); hint(); schedule()
-  if (shareOn()) share()
-  openCard({ drop, q, err, per: drop.hpd })
-}
-
-// ── the finish card ───────────────────────────────────────────
-let Card = null, card = null
-function openCard(data) {
-  const AppV2 = globalThis.foundry?.applications?.api?.ApplicationV2
-  if (!AppV2) return
-  if (!Card) {
-    Card = class TheorizeCard extends AppV2 {
-      static DEFAULT_OPTIONS = {
-        id: "pb-theorize-card", classes: ["pb-trip", "pb-theo"],
-        window: { title: "Theorize a trip", icon: "fa-solid fa-draw-polygon" },
-        position: { width: 400, height: "auto" },
-        actions: { look: TheorizeCard.onLook, plan: TheorizeCard.onPlan, show: TheorizeCard.onShow },
-      }
-      async _renderHTML() {
-        const { drop, q, err, per } = this.data
-        const e = document.createElement("div")
-        const legs = q ? (q.legs || []).filter(l => l.miles > 0.05) : []
-        const canPlan = !!(q && !q.blocked && drop.key)
-        e.innerHTML = `
-          <p class="pb-trip-head"><strong>${esc(drop.name || "Token")}</strong> <i class="fa-solid fa-arrow-right"></i> a possible route · ${esc((S.paces.find(p => p.key === drop.by) || {}).label || drop.by)}${per > S.baseHpd ? ", rushing" : ""}</p>
-          ${err ? `<p class="pb-trip-bad">${esc(err)}</p>` : !q ? "" : `
-          <div class="pb-theo-big">${q.blocked ? "Can’t get there this way" : fmt(q.hours)}</div>
-          <p class="hint">${q.blocked ? esc(q.blocked) + " on the line" : `${esc(daysWords(q.hours, per))} at ${per} h a day`} · ${Math.round(q.miles * 10) / 10} mi${cells(q.miles)}</p>
-          <div class="pb-theo-legs">${legs.map(l => `<div class="pb-theo-row"><span><i style="background:${esc(l.color)}"></i>${esc(l.label)}</span><span>${l.kind === "blocked" ? "—" : fmt(l.hours)} · ${Math.round(l.miles * 10) / 10} mi</span></div>`).join("")}</div>`}
-          <p class="hint">Priced by RealmScreen. Nothing is saved unless you plan it.${drop.key ? "" : " (Plan this trip is for RealmScreen’s people — this token isn’t one.)"}</p>
-          <footer class="form-footer">
-            <button type="button" data-action="look"><i class="fa-solid fa-eye"></i> Just looking</button>
-            <button type="button" data-action="plan" ${canPlan ? "" : "disabled"}><i class="fa-solid fa-route"></i> Plan this trip</button>
-            <button type="button" data-action="show" ${q ? "" : "disabled"}><i class="fa-solid fa-comment"></i> Show the table</button>
-          </footer>`
-        return e
-      }
-      _replaceHTML(result, content) { content.replaceChildren(result) }
-      static onLook() { this.close() }
-      static onPlan() {
-        const { drop } = this.data
-        this.keep = false
-        this.close()
-        openTripCard({ sceneId: drop.sceneId, key: drop.key, nx: drop.end[0], ny: drop.end[1], name: drop.name, path: drop.path, by: drop.by, hpd: drop.hpd })
-      }
-      static async onShow() {
-        const { drop, q, per } = this.data
-        if (!q) return
-        const legs = (q.legs || []).filter(l => l.miles > 0.05).map(l => `${esc(l.label)} ${l.kind === "blocked" ? "—" : fmt(l.hours)}`).join(" · ")
-        try {
-          await ChatMessage.create({
-            speaker: ChatMessage.getSpeaker({ token: S.token?.document }),
-            content: `<div class="pb-theo-chat"><p><i class="fa-solid fa-draw-polygon"></i> <strong>A possible route</strong> for ${esc(drop.name || "them")}</p>
-              <p><strong>${q.blocked ? "Can’t get there this way" : fmt(q.hours)}</strong>${q.blocked ? ` — ${esc(q.blocked)}` : ` (${esc(daysWords(q.hours, per))} at ${per} h a day)`}, ${Math.round(q.miles * 10) / 10} mi${cells(q.miles)}</p><p>${legs}</p></div>`,
-          })
-        } catch (e) { ui.notifications?.warn(`Couldn’t post it (${e.message || e}).`) }
-        this.keep = true
-        share(true)                 // everyone sees the line until it's cleared
-        this.close()
-      }
-      async close(options) {
-        if (!this.keep) clearKept()
-        schedule()
-        card = null
-        return super.close(options)
-      }
-    }
-  }
-  card?.close?.()
-  card = new Card()
-  card.data = data
-  card.render({ force: true })
+  let q = null
+  try { q = (await askRealm("line", { sceneId: S.sceneId, key: S.key, path: pts.map(p => toNorm(p, d)), pace: S.pace, hpd: hpd() })).line || null } catch { q = null }
+  const done = S.onDone, out = { path: pts.map(p => toNorm(p, d)), end: toNorm(pts[pts.length - 1], d), by: S.pace, hpd: hpd(), quote: q }
+  on = false
+  Object.assign(S, { drawing: false, pieces: [], lock: null, cursor: null, client: null, dragging: null, hotCorner: null, onDone: null, onCancel: null })
+  const view = canvas?.app?.view; if (view) view.style.cursor = ""
+  hint(); schedule()
+  done?.(out)
 }
 
 // ── input: the canvas element, before Foundry sees it ─────────
@@ -484,11 +336,6 @@ function scenePoint(ev) {
   const p = canvas.canvasCoordinatesFromClient ? canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY }) : canvas.stage.toLocal({ x: ev.clientX, y: ev.clientY })
   return [p.x, p.y]
 }
-function tokenAt(p) {
-  const mine = (t) => game.user?.isGM || t.document?.isOwner
-  const hits = (canvas.tokens?.placeables || []).filter(t => t.visible && mine(t) && t.bounds?.contains?.(p[0], p[1]))
-  return hits.sort((a, b) => (b.document.sort ?? 0) - (a.document.sort ?? 0))[0] || null
-}
 function onDown(ev) {
   if (!on || !onCanvas(ev)) return
   down = { x: ev.clientX, y: ev.clientY, button: ev.button }
@@ -497,10 +344,7 @@ function onDown(ev) {
     ev.stopPropagation(); ev.preventDefault()
     const i = cornerAt(scenePoint(ev))
     if (i != null) S.dragging = i                 // (a corner grabbed: moving drags it; letting go without moving is a click)
-    return
   }
-  const t = tokenAt(scenePoint(ev))
-  if (t) { ev.stopPropagation(); ev.preventDefault(); start(t) }
 }
 function onUp(ev) {
   if (!on || !down) return
@@ -534,7 +378,7 @@ function onKey(ev) {
   if (!on) return
   const tag = ev.target?.tagName
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ev.target?.isContentEditable) return
-  if (!S.drawing) { if (ev.key === "Escape" && S.kept) { clearKept(); card?.close?.(); schedule() } return }
+  if (!S.drawing) return
   const k = ev.key
   // Foundry's own ruler keys: F places a waypoint (here: a corner at the cursor), Alt+F takes the last one back
   if (ev.code === "KeyF" && !ev.ctrlKey && !ev.metaKey) { if (ev.altKey) back(); else if (S.cursor) click(S.cursor) }
@@ -554,16 +398,7 @@ Hooks.once("ready", () => {
   window.addEventListener("pointermove", onMove, true)
   window.addEventListener("keydown", onKey, true)
   window.addEventListener("contextmenu", onContext, true)
-  try {
-    game.socket?.on(CHANNEL, (m) => {
-      if (!m || typeof m.t !== "string" || !m.t.startsWith("theo.") || m.user === game.user?.id) return
-      if (m.t === "theo.line") others.set(m.user, { pts: m.pts, color: m.color, sceneId: m.sceneId, shown: !!m.shown })
-      else if (m.t === "theo.clear") others.delete(m.user)
-      schedule()
-    })
-  } catch { /* no socket */ }
 })
-Hooks.on("canvasPan", () => { if (S.drawing || S.kept || others.size) schedule() })
-Hooks.on("canvasReady", () => { G = null; cancel(); S.kept = null; schedule() })
-Hooks.on("pendantBridgeLive", () => { if (!realmLive()) { cancel(); setTheorize(false) } })
-Hooks.on("userConnected", (user, connected) => { if (!connected && others.delete(user?.id)) schedule() })
+Hooks.on("canvasPan", () => { if (S.drawing) schedule() })
+Hooks.on("canvasReady", () => { G = null; cancel(); schedule() })
+Hooks.on("pendantBridgeLive", () => { if (!realmLive()) cancel() })

@@ -1,0 +1,175 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Movement — harness</title>
+<!-- Dev harness (not loaded by Foundry): the REAL scripts/movement.js (+ trips.js, route-draw.js, calendar.js) on a
+     stand-in Foundry with a PIXI map and a pretend RealmScreen that answers trip.* with made-up people.
+     Serve the Downloads folder (launch.json "campaign-page-harness", :5791) and open
+     /foundry-pendant-bridge/tests/harness/movement.html -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="stylesheet" href="../../styles/pendant-bridge.css">
+<link rel="stylesheet" href="../../styles/profiles.css">
+<link rel="stylesheet" href="../../styles/movement.css">
+<style>
+  :root { --color-text-primary: #e8dfd0; --color-text-secondary: #a79f93; --color-text-subtle: #8a8378; --color-text-emphatic: #fff6e6;
+    --color-border: #4a4440; --color-warm-2: #e08a3c; --font-size-11: 11px; --font-size-12: 12px; --font-size-13: 13px; --font-size-14: 14px; --font-size-16: 16px; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: var(--color-text-primary); font: 14px/1.3 Signika, "Segoe UI", sans-serif; }
+  canvas#view { position: fixed; inset: 0; }
+  #ui-left { position: fixed; left: 8px; top: 8px; width: 150px; padding: 8px; background: #000a; border: 1px solid #444; }
+  #ui-right { position: fixed; right: 0; top: 0; bottom: 0; width: 300px; padding: 8px; background: #141215ee; border-left: 1px solid #444; }
+  button, input, select { font: inherit; }
+  button { background: #2a2730; color: inherit; border: 1px solid #4a4440; border-radius: 4px; cursor: pointer; }
+  input, select { background: #1d1b21; color: inherit; border: 1px solid #4a4440; border-radius: 4px; padding: 0 6px; height: 26px; }
+  .app { position: fixed; z-index: 100; background: #1f1c23; border: 1px solid #555; border-radius: 6px; box-shadow: 0 6px 30px #000a; }
+  .app > header { padding: 6px 10px; background: #2b2730; cursor: move; font-weight: 600; border-radius: 6px 6px 0 0; }
+  .app > .window-content { padding: 10px 12px; }
+  .form-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; } .form-group > label { flex: 0 0 96px; color: var(--color-text-secondary); } .form-fields { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .hint { flex: 1 0 100%; margin: 2px 0; font-size: 12px; color: var(--color-text-secondary); } .form-footer { display: flex; gap: 6px; margin-top: 10px; } .form-footer button { flex: 1; height: 30px; }
+  #log { position: fixed; left: 8px; bottom: 8px; max-width: 420px; font: 11px monospace; color: #9f9; white-space: pre-wrap; pointer-events: none; }
+</style>
+<canvas id="view"></canvas>
+<div id="ui-left">scene controls · scenes · clock · players<br>(hidden in Movement)</div>
+<div id="ui-right"><b>sidebar</b> (hidden in Movement)<br><br><div class="pb-rs" id="tabhost"></div></div>
+<pre id="log"></pre>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/7.4.2/pixi.min.js"></script>
+<script type="module">
+const logEl = document.getElementById('log')
+const log = (m) => { logEl.textContent = (logEl.textContent + '\n' + m).split('\n').slice(-8).join('\n') }
+window.onerror = (m) => log('ERROR ' + m)
+window.addEventListener('unhandledrejection', (e) => log('REJECT ' + (e.reason?.message || e.reason)))
+globalThis.setInterval = () => 0
+const hooks = {}
+globalThis.Hooks = {
+  on: (n, f) => { (hooks[n] ||= []).push(f) }, once: (n, f) => { (hooks[n] ||= []).push(f) },
+  callAll: (n, ...a) => { for (const f of hooks[n] || []) f(...a) }, call: (n, ...a) => { for (const f of hooks[n] || []) f(...a) },
+}
+const store = {}, regs = {}
+globalThis.game = {
+  user: { id: 'gm1', isGM: true, name: 'GM' }, userId: 'gm1', users: { get: () => ({ isGM: true, active: true }), some: () => true, filter: () => [] },
+  socket: { on() {}, emit() {} }, actors: { get: () => null }, keybindings: { register() {} },
+  settings: { register: (m, k, o) => { regs[k] = o }, get: (m, k) => (k in store ? store[k] : regs[k]?.default), set: async (m, k, v) => { store[k] = v; regs[k]?.onChange?.(v) } },
+}
+globalThis.ui = { notifications: { info: (m) => log('info: ' + m), warn: (m) => log('warn: ' + m) }, controls: { render() {} } }
+globalThis.CONFIG = { ui: {} }
+
+// a tiny ApplicationV2: a draggable box
+class AppV2 {
+  static DEFAULT_OPTIONS = {}
+  constructor(o = {}) { this.options = o; this.id = o.id; this.rendered = false }
+  async render() {
+    const D = this.constructor.DEFAULT_OPTIONS
+    if (!this.element) {
+      const el = this.element = document.createElement('div')
+      el.className = 'app ' + (D.classes || []).join(' '); el.style.cssText = `left:${240 + AppV2.n * 24}px;top:${90 + AppV2.n++ * 24}px;width:${D.position?.width || 400}px`
+      el.innerHTML = `<header></header><div class="window-content"></div>`
+      document.body.appendChild(el)
+      const h = el.querySelector('header'); let d = null
+      h.addEventListener('pointerdown', (e) => { d = { x: e.clientX - el.offsetLeft, y: e.clientY - el.offsetTop }; h.setPointerCapture(e.pointerId) })
+      h.addEventListener('pointermove', (e) => { if (d) { el.style.left = e.clientX - d.x + 'px'; el.style.top = e.clientY - d.y + 'px' } })
+      h.addEventListener('pointerup', () => { d = null })
+      el.addEventListener('click', (e) => { const b = e.target.closest('[data-action]'); const fn = b && D.actions?.[b.dataset.action]; if (fn && !b.disabled) fn.call(this, e, b) })
+    }
+    this.element.querySelector('header').textContent = this.title || D.window?.title || ''
+    this._replaceHTML(await this._renderHTML(), this.element.querySelector('.window-content'))
+    this.rendered = true
+    this._onRender?.()
+    return this
+  }
+  async close() { this.element?.remove(); this.element = null; this.rendered = false }
+  minimize() { if (this.element) this.element.style.display = 'none' }
+  maximize() { if (this.element) this.element.style.display = '' }
+  bringToFront() {}
+}
+AppV2.n = 0
+globalThis.foundry = { data: { operators: null }, applications: { api: { ApplicationV2: AppV2 }, instances: new Map() }, canvas: { loadTexture: (src) => PIXI.Assets.load(src) } }
+
+// a PIXI "scene"
+const D = { sceneX: 200, sceneY: 120, sceneWidth: 3000, sceneHeight: 1800, size: 100 }
+const app = new PIXI.Application({ view: document.getElementById('view'), resizeTo: window, background: 0x10141a, antialias: true })
+const world = new PIXI.Container(); app.stage.addChild(world); world.scale.set(0.42); world.position.set(40, 30)
+const bg = new PIXI.Graphics()
+bg.beginFill(0x2f5470).drawRect(D.sceneX, D.sceneY, D.sceneWidth, D.sceneHeight).endFill()
+bg.beginFill(0x4d5c3a).drawPolygon([400, 300, 1500, 200, 2700, 500, 2900, 1500, 1700, 1800, 600, 1600, 300, 900]).endFill()
+world.addChild(bg)
+const roadsN = [{ name: 'Coast road', pts: [[0.1, 0.3], [0.3, 0.35], [0.5, 0.5], [0.75, 0.55]] }, { name: 'Hill way', pts: [[0.5, 0.5], [0.55, 0.75], [0.4, 0.9]] }]
+const rg = new PIXI.Graphics(); rg.lineStyle(6, 0xc9b383, 0.9)
+for (const r of roadsN) { r.pts.forEach((p, i) => { const x = D.sceneX + p[0] * D.sceneWidth, y = D.sceneY + p[1] * D.sceneHeight; i ? rg.lineTo(x, y) : rg.moveTo(x, y) }) }
+world.addChild(rg)
+const tokenLayer = new PIXI.Container(); world.addChild(tokenLayer)
+const iface = new PIXI.Container(); world.addChild(iface)
+const mkTok = (key, nx, ny, name) => {
+  const g = new PIXI.Graphics(); g.beginFill(0x6b4a2e).lineStyle(6, 0xf2c14e).drawCircle(0, 0, 50).endFill(); g.position.set(D.sceneX + nx * D.sceneWidth, D.sceneY + ny * D.sceneHeight); tokenLayer.addChild(g)
+  const doc = { name, x: g.x - 50, y: g.y - 50, width: 1, height: 1, getFlag: (m, k) => (k === 'party' ? { key } : null), texture: { src: '' }, parent: null }
+  Object.defineProperty(g, 'document', { value: doc }); g.w = 100; g.h = 100
+  return g
+}
+const scene = { id: 's1', name: 'Divinity Island', dimensions: D, tokens: { find: () => null }, notes: [], tiles: [], drawings: [], getFlag: () => null }
+const placeables = []
+globalThis.canvas = {
+  ready: true, scene, dimensions: D, stage: world, app, interface: iface, tokens: { placeables, controlled: [] }, drawings: { placeables: [] },
+  canvasCoordinatesFromClient: ({ x, y }) => world.toLocal(new PIXI.Point(x, y)),
+  animatePan: ({ x, y }) => { const s = world.scale.x; world.position.set((window.innerWidth - 320) / 2 - x * s, window.innerHeight / 2 - y * s); Hooks.callAll('canvasPan'); log(`pan → ${Math.round(x)}, ${Math.round(y)}`) },
+}
+game.scenes = { viewed: scene, get: () => scene }
+
+// a pretend RealmScreen
+const TODAY = 1000 + 45
+let people = [
+  { key: 'party|c1|ann,bo,cy', name: 'Death to Divinity', kind: 'group', onMap: true, nx: 0.3, ny: 0.35, members: ['ann', 'bo', 'cy'], status: 'On the Coast road — arrives 12 BloomTen' },
+  { key: 'npc|aaron', name: 'Aaron Cornelius Witherton', kind: 'person', onMap: true, nx: 0.5, ny: 0.5, members: ['aaron'], status: 'In Fords Watch' },
+  { key: 'npc|adalan', name: 'Adalan Michale', kind: 'person', onMap: true, nx: 0.75, ny: 0.55, members: ['adalan'], status: 'In Xocoh', hidden: true },
+  { key: 'npc|aelius', name: 'Aelius', kind: 'person', onMap: true, nx: 0.55, ny: 0.75, members: ['aelius'], status: 'Camped near Hill way' },
+  { key: 'party|c2|dee,eli', name: 'The Away Team', kind: 'group', onMap: false, members: ['dee', 'eli'] },
+  ...['Abernath Saltarian', 'Achill Mahone', 'Adalease Aster-Iktos', 'Adaline Aster-Iktos', 'Adaran Domire', 'Aedric Malen Thorne', 'Aeris Rose'].map(n => ({ key: 'npc|' + n.toLowerCase(), name: n, kind: 'person', onMap: false, members: [n.toLowerCase()] })),
+]
+const drawTokens = () => { for (const c of tokenLayer.removeChildren()) c.destroy(); placeables.length = 0; for (const p of people) if (p.onMap) placeables.push(mkTok(p.key, p.nx, p.ny, p.name)) }
+drawTokens()
+const arrivals = { [TODAY - 40]: ['aaron'], [TODAY - 33]: ['ann', 'bo', 'cy'], [TODAY - 12]: ['adalan', 'aelius'], [TODAY - 3]: ['aaron'], [TODAY + 2]: ['ann', 'bo', 'cy'], [TODAY + 9]: ['aelius'], [TODAY + 31]: ['aaron', 'adalan'] }
+const quoteFor = (m) => {
+  const o = m.opts || {}, byHand = Number.isFinite(o.days)
+  const base = o.route === 'straight' ? 1.6 : o.route === 'drawn' ? 2.4 : 2.1
+  const days = byHand ? o.days : base * (8 / (o.hpd || 8)) * (o.by === 'horse' ? 0.6 : 1)
+  const words = `${Math.floor(days)} day${Math.floor(days) === 1 ? '' : 's'} ${Math.round((days % 1) * 24)} h`
+  const name = people.find(p => p.key === m.key)
+  return { ok: true, warn: null, opts: o, who: name.kind === 'group' ? ['Ann', 'Bo', 'Cy'] : [name.name], toName: 'Xocoh', fromName: 'Fords Watch', go: '9 BloomTen, 20:00', arrive: `${9 + Math.ceil(days)} BloomTen, 14:00`, elapsed: days, days: words,
+    miles: 46, legs: o.route === 'straight' ? [{ kind: 'open', hours: 16, miles: 38 }] : [{ kind: 'road', name: 'Coast road', tierLabel: 'Highway', hours: 11, miles: 34, through: ['Yaoliztli'] }, { kind: 'walk', hours: 5, miles: 12 }],
+    nights: [{ frac: 0.45, at: '10 BloomTen, 04:00', until: '10 BloomTen, 12:00' }], viaRoads: o.route !== 'straight', hasRest: true, dayHours: 24, byHand,
+    other: { route: o.route === 'roads' ? 'straight' : 'roads', days: '1 day 14 h', elapsed: 5, warn: null, viaRoads: o.route !== 'roads' },
+    saves: { 8: 0, 9: 1, 10: 2, 12: 4 }, paces: [{ key: 'foot', label: 'On foot' }, { key: 'horse', label: 'Horse' }, { key: 'ship', label: 'Ship' }],
+    leaves: [{ id: null, label: 'Now — 9 BloomTen, 20:00' }, { id: 5, label: 'At 05:00 — 10 BloomTen' }, { id: 6, label: 'At 06:00 — 10 BloomTen' }, { id: 8, label: 'At 08:00 — 10 BloomTen' }] }
+}
+function realm(m) {
+  const t = m.type
+  if (t === 'party.resync') { log('→ party.resync'); drawTokens(); return null }
+  if (t === 'trip.people') return { rows: people, today: TODAY, when: '9 BloomTen 98, 20:00' }
+  if (t === 'trip.arrivals') return { days: arrivals }
+  if (t === 'trip.at') return { k: m.k, label: '', tokens: people.filter(p => p.onMap).map((p, i) => ({ key: p.key, name: p.name, members: p.members, nx: p.nx + ((m.k - TODAY) * 0.004) * (i % 2 ? 1 : -1), ny: p.ny - (m.k - TODAY) * 0.003, hidden: p.hidden })) }
+  if (t === 'trip.card') { const p = people.find(x => x.key === m.key); return { card: { who: [p.name], onMap: p.onMap, status: p.onMap ? `${p.status} since 7 BloomTen.` : 'Not on the map yet. Drag them onto it to place them.', next: p.onMap ? 'Leaves for Tonalnan on 14 BloomTen.' : '', lines: p.onMap ? [{ when: '14 BloomTen, 06:00', text: 'Leaves Fords Watch for Tonalnan — on foot, 8 h a day' }, { when: '17 BloomTen, 15:00', text: 'Arrives in Tonalnan' }] : [], now: '' } } }
+  if (t === 'trip.quote') return { quote: quoteFor(m) }
+  if (t === 'trip.commit') { log('→ trip.commit ' + JSON.stringify(m.opts).slice(0, 120)); return { done: true, text: 'They set off for Xocoh.' } }
+  if (t === 'trip.place') { for (const p of people) if (p.members.includes(m.charKey)) Object.assign(p, { onMap: true, nx: m.nx, ny: m.ny, status: 'Here' }); drawTokens(); return { done: true, text: `${m.charKey} is now here in RealmScreen.` } }
+  if (t === 'trip.roads') return { roads: roadsN, paces: [{ key: 'foot', label: 'On foot' }, { key: 'horse', label: 'Horse' }], hpd: 8, cell: { mi: 6, noun: 'hex' } }
+  if (t === 'trip.line') { const L = m.path.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - m.path[i - 1][0], p[1] - m.path[i - 1][1]) : 0), 0); return { line: { hours: L * 60, miles: L * 180, legs: [{ f0: 0, f1: 1, label: 'Grassland', color: '#8fbf6a', tone: '#8fbf6a', hours: L * 60, miles: L * 180 }], days: [] } } }
+  return { error: 'harness: ' + t }
+}
+const live = await import('../../scripts/live.js')
+const trips = await import('../../scripts/trips.js')
+live.setLinked(true)
+trips.setTripSender((m) => { setTimeout(() => { const r = realm(m); if (r && m.qid) trips.tripAnswer({ qid: m.qid, userId: m.userId, ...r }) }, 120); return true })
+
+// the calendar RealmScreen sends: 3 years of 12 months × 30 days, 7-day weeks
+const cal = await import('../../scripts/calendar.js')
+const MN = ['FrostWane', 'MistMorn', 'BloomTen', 'SunCrest', 'HighSun', 'GoldFall', 'LeafTurn', 'DuskTide', 'RimeFall', 'DeepNight', 'StarFall', 'ThawRise']
+const months = []
+for (let y = 97, k = 280; y <= 99; y++) for (let i = 0; i < 12; i++, k += 30) months.push({ id: 'm' + i, name: MN[i], year: y, yl: `Winter ${y}`, k0: k, len: 30, wd: Array.from({ length: 30 }, (_, d) => ((k + d) % 7).toString(36)).join(''), dl: [] })
+await cal.setCalendar({ v: 1, calendarId: 'c', name: 'Albuna', dayNames: ['Sol', 'Lun', 'Mar', 'Mer', 'Jov', 'Ven', 'Sat'], years: [97, 98, 99], months, items: [], camps: [], world: TODAY, live: null })
+
+const mv = await import('../../scripts/movement.js')
+await import('../../scripts/profiles.js')
+const tab = await import('../../scripts/realm-tab-map.js')
+for (const f of hooks.init || []) { try { f() } catch (e) { log('init ' + e.message) } }
+for (const f of hooks.ready || []) { try { f() } catch (e) { log('ready ' + e.message) } }
+const host = document.getElementById('tabhost')
+host.innerHTML = tab.mapPageHtml(); tab.wireMapPage(host)
+window.__mv = mv; window.__people = people
+log('ready — click Movement in the sidebar')
+</script>

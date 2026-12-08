@@ -106,3 +106,9 @@
 .pb-rs .pb-rs-sub-head { height: 28px; padding: 0 4px; font-size: var(--font-size-13, 13px); font-weight: 500; }
 .pb-rs .pb-rs-sub-head > span:first-of-type { flex: 1 1 auto; }
 .pb-rs .pb-rs-sub-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 4px 2px 18px; }
+
+/* Movement: the big way in (scripts/movement.js) */
+.pb-rs .pb-rs-move { height: 40px; justify-content: flex-start; gap: 10px; padding: 0 12px; font-size: var(--font-size-14, 14px); font-weight: 600; color: var(--color-text-emphatic, var(--color-text-primary)); border-color: color-mix(in srgb, var(--pb-rs-accent) 70%, transparent); background: color-mix(in srgb, var(--pb-rs-accent) 18%, transparent); }
+.pb-rs .pb-rs-move > i:first-child { color: var(--pb-rs-accent); }
+.pb-rs .pb-rs-move span { flex: 1 1 auto; text-align: left; }
+.pb-rs .pb-rs-move .pb-rs-move-go { font-size: 11px; color: var(--color-text-secondary); }

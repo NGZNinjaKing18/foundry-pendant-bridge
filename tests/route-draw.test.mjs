@@ -1,4 +1,4 @@
-// scripts/theorize.js — the road maths behind snapping and following a road.
+// scripts/route-draw.js — the road maths behind snapping and following a road.
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
@@ -8,7 +8,7 @@ globalThis.Hooks = { on() {}, once() {}, callAll() {} }
 globalThis.game = { user: { id: "u1", isGM: true }, users: { get: () => null }, settings: { register() {}, get() { return true } }, socket: { emit() {}, on() {} } }
 globalThis.ui = { notifications: { warn() {}, info() {} } }
 globalThis.window = { addEventListener() {} }
-const { nearestOn, stretch, slice } = await import("../scripts/theorize.js")
+const { nearestOn, stretch, slice } = await import("../scripts/route-draw.js")
 const lengths = (pts) => { const L = [0]; for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return L }
 
 const road = [[0, 0], [100, 0], [100, 100]]

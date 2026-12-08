@@ -1,0 +1,110 @@
+/* Movement — the GM's people-movement mode (scripts/movement.js). While it is on, Foundry's left column and
+   right sidebar step aside and one bar stands on the right. Foundry's own variables; scoped to .pb-move. */
+body.pb-move-on #ui-left, body.pb-move-on #ui-right,
+body.pb-move-on #sidebar, body.pb-move-on #controls, body.pb-move-on #scene-controls,
+body.pb-move-on #navigation, body.pb-move-on #scene-navigation, body.pb-move-on #players { display: none !important; }
+
+.pb-move {
+  --pb-mv-accent: var(--color-warm-2, #e08a3c);
+  --pb-mv-ink: var(--color-text-primary, #e8dfd0);
+  --pb-mv-mute: var(--color-text-secondary, #a79f93);
+  --pb-mv-faint: var(--color-text-subtle, #8a8378);
+  --pb-mv-line: var(--color-border, #4a4440);
+  --pb-mv-bg: var(--sidebar-background, var(--color-cool-5-90, rgba(17, 15, 20, .94)));
+  --pb-mv-well: color-mix(in srgb, var(--pb-mv-ink) 6%, transparent);
+  position: fixed; top: 0; right: 0; bottom: 0; width: 320px; z-index: 60;
+  color: var(--pb-mv-ink); font-family: var(--font-body, var(--font-primary, sans-serif)); font-size: var(--font-size-13, 13px);
+  pointer-events: none;
+}
+.pb-move[hidden] { display: none; }
+.pb-move button { box-shadow: none; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+.pb-move .pb-move-bar {
+  position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; min-height: 0; pointer-events: auto;
+  background: var(--pb-mv-bg); border-left: 1px solid var(--pb-mv-line); backdrop-filter: blur(6px);
+}
+
+/* top: Back + the title */
+.pb-move .pb-move-top { display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px; flex: 0 0 auto; }
+.pb-move .pb-move-back { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--pb-mv-line); border-radius: 4px; background: var(--pb-mv-well); width: auto; flex: 0 0 auto; }
+.pb-move .pb-move-back:hover { border-color: var(--pb-mv-accent); }
+.pb-move .pb-move-title { flex: 1 1 auto; text-align: right; font-size: var(--font-size-16, 16px); font-weight: 600; letter-spacing: .02em; color: var(--color-text-emphatic, var(--pb-mv-ink)); }
+.pb-move .pb-move-title i { color: var(--pb-mv-accent); margin-right: 4px; }
+
+/* the calendar button + search */
+.pb-move .pb-move-find { display: flex; gap: 6px; padding: 0 12px 10px; border-bottom: 1px solid var(--pb-mv-line); flex: 0 0 auto; }
+.pb-move .pb-move-calbtn { flex: 0 0 34px; width: 34px; height: 32px; padding: 0; border: 1px solid var(--pb-mv-line); border-radius: 4px; background: var(--pb-mv-well); color: var(--pb-mv-mute); }
+.pb-move .pb-move-calbtn:hover { color: var(--pb-mv-ink); border-color: var(--pb-mv-accent); }
+.pb-move .pb-move-calbtn.active { color: var(--color-text-emphatic, #fff); border-color: var(--pb-mv-accent); background: color-mix(in srgb, var(--pb-mv-accent) 22%, transparent); }
+.pb-move .pb-move-find input { flex: 1 1 auto; min-width: 0; height: 32px; }
+
+/* looking at another day */
+.pb-move .pb-move-view { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: color-mix(in srgb, var(--pb-mv-accent) 16%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--pb-mv-accent) 50%, transparent); }
+.pb-move .pb-move-view > i { color: var(--pb-mv-accent); }
+.pb-move .pb-move-view span { flex: 1 1 auto; min-width: 0; line-height: 1.25; }
+.pb-move .pb-move-view small { display: block; font-size: var(--font-size-11, 11px); color: var(--pb-mv-mute); }
+.pb-move .pb-move-view button { flex: 0 0 26px; width: 26px; height: 26px; padding: 0; border: 0; background: none; color: var(--pb-mv-mute); }
+.pb-move .pb-move-view button:hover { color: var(--pb-mv-ink); }
+
+/* the list */
+.pb-move .pb-move-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 0 8px; }
+.pb-move h4 { display: flex; align-items: baseline; gap: 6px; margin: 10px 12px 4px; padding: 0; border: 0; font-size: var(--font-size-11, 11px); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--pb-mv-mute); }
+.pb-move h4 span { font-weight: 400; color: var(--pb-mv-faint); }
+.pb-move .pb-move-list { list-style: none; margin: 0; padding: 0; }
+.pb-move .pb-move-row { display: flex; align-items: center; gap: 10px; padding: 5px 12px; cursor: grab; user-select: none; border-left: 3px solid transparent; }
+.pb-move .pb-move-row:hover { background: var(--pb-mv-well); }
+.pb-move .pb-move-row.sel { background: color-mix(in srgb, var(--pb-mv-accent) 16%, transparent); border-left-color: var(--pb-mv-accent); }
+.pb-move .pb-move-row.off .pb-move-thumb { opacity: .7; }
+.pb-move .pb-move-thumb, .pb-move-ghost .pb-move-thumb { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--pb-mv-line, #4a4440); object-fit: cover; object-position: top; background: rgba(127, 127, 127, .12); pointer-events: none; }
+.pb-move .pb-move-none, .pb-move-ghost .pb-move-none { display: grid; place-items: center; color: var(--pb-mv-mute, #a79f93); }
+.pb-move .pb-move-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.pb-move .pb-move-txt b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-move .pb-move-txt small { font-size: var(--font-size-11, 11px); color: var(--pb-mv-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-move .pb-move-hid { flex: 0 0 auto; font-size: 11px; color: var(--pb-mv-faint); }
+.pb-move .pb-move-empty { margin: 0; padding: 14px 12px; text-align: center; color: var(--pb-mv-mute); font-size: var(--font-size-12, 12px); }
+.pb-move .pb-move-foot { display: flex; justify-content: space-between; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--pb-mv-line); font-size: var(--font-size-11, 11px); color: var(--pb-mv-faint); flex: 0 0 auto; }
+.pb-move .pb-move-foot span { white-space: nowrap; }
+.pb-move .pb-move-foot b { font-weight: 600; color: var(--pb-mv-mute); }
+
+/* dragging someone off the list */
+body.pb-move-dragging, body.pb-move-dragging * { cursor: grabbing !important; }
+.pb-move-ghost { position: fixed; z-index: 10000; display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; transform: translate(-22px, -22px); border-radius: 24px; background: rgba(17, 15, 20, .9); border: 1px solid #4a4440; color: #e8dfd0; font-size: 13px; pointer-events: none; opacity: .75; }
+.pb-move-ghost.ok { opacity: 1; border-color: var(--color-warm-2, #e08a3c); }
+
+/* the calendar: slides out from behind the bar to sit beside it */
+.pb-move .pb-move-cal {
+  position: absolute; top: 48px; right: 100%; z-index: 1; width: 300px; padding: 10px 12px 12px; pointer-events: auto;
+  background: var(--pb-mv-bg); border: 1px solid var(--pb-mv-line); border-right: 0; border-radius: 6px 0 0 6px; backdrop-filter: blur(6px);
+  transform: translateX(100%); opacity: 0; transition: transform .2s ease, opacity .2s ease;
+}
+.pb-move .pb-move-cal[hidden] { display: none; }
+.pb-move .pb-move-cal.open { transform: none; opacity: 1; }
+.pb-move .pb-move-calhead { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
+.pb-move .pb-move-calhead button { flex: 0 0 28px; width: 28px; height: 30px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--pb-mv-mute); }
+.pb-move .pb-move-calhead button:hover:not(:disabled) { color: var(--pb-mv-ink); background: var(--pb-mv-well); }
+.pb-move .pb-move-calhead button:disabled { opacity: .3; cursor: default; }
+.pb-move .pb-move-calhead .pb-move-calname { flex: 1 1 auto; width: auto; display: flex; flex-direction: column; align-items: center; line-height: 1.15; color: var(--pb-mv-ink); }
+.pb-move .pb-move-calname b { font-size: var(--font-size-16, 16px); font-weight: 600; }
+.pb-move .pb-move-calname small { font-size: var(--font-size-11, 11px); color: var(--pb-mv-mute); }
+.pb-move .pb-move-week, .pb-move .pb-move-grid { display: grid; grid-template-columns: repeat(var(--w, 7), 1fr); gap: 3px; }
+.pb-move .pb-move-week { margin-bottom: 3px; }
+.pb-move .pb-move-week span { text-align: center; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--pb-mv-faint); }
+.pb-move .pb-move-day { position: relative; aspect-ratio: 1; min-width: 0; width: auto; height: auto; padding: 0; border: 1px solid transparent; border-radius: 3px; background: color-mix(in srgb, var(--pb-mv-ink) 13%, transparent); }
+.pb-move .pb-move-day span { position: absolute; top: 1px; left: 3px; font-size: 9px; line-height: 1.2; color: var(--pb-mv-faint); font-variant-numeric: tabular-nums; }
+.pb-move .pb-move-day.quiet { background: color-mix(in srgb, #000 30%, transparent); }
+.pb-move .pb-move-day.quiet span { opacity: .6; }
+.pb-move .pb-move-day.hit { background: color-mix(in srgb, var(--pb-mv-accent) 30%, color-mix(in srgb, var(--pb-mv-ink) 12%, transparent)); }
+.pb-move .pb-move-day:hover { border-color: var(--pb-mv-mute); }
+.pb-move .pb-move-day.today { border-color: var(--pb-mv-ink); }
+.pb-move .pb-move-day.viewing { border-color: var(--pb-mv-accent); box-shadow: 0 0 0 1px var(--pb-mv-accent) inset; }
+.pb-move .pb-move-calhint { margin: 8px 0 0; font-size: var(--font-size-11, 11px); color: var(--pb-mv-faint); line-height: 1.35; }
+
+/* the card (it reuses .pb-trip) */
+.pb-movecard .pb-move-status { margin: 0 0 8px; line-height: 1.4; }
+.pb-movecard .pb-move-status span { color: var(--color-text-secondary); }
+.pb-movecard .pb-move-h { margin: 8px 0 4px; border: 0; font-size: var(--font-size-11, 11px); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--color-text-secondary); }
+.pb-movecard .pb-move-lines { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pb-movecard .pb-move-lines li { display: flex; flex-direction: column; padding-left: 10px; border-left: 2px solid var(--color-border); line-height: 1.3; }
+.pb-movecard .pb-move-lines small { font-size: var(--font-size-11, 11px); color: var(--color-text-secondary); }
+.pb-movecard .pb-move-drawbtn { flex: 0 0 auto; width: auto; height: 26px; padding: 0 8px; font-size: var(--font-size-12, 12px); line-height: 1; }
+.pb-movecard .pb-move-hand { display: inline-flex; align-items: center; gap: 4px; }
+.pb-movecard .pb-move-hand input, .pb-movecard input[name=hourOther] { flex: 0 0 56px; width: 56px; }
