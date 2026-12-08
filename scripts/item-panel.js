@@ -17,6 +17,7 @@
 // ──────────────────────────────────────────────────────────────
 
 import { prepare, search, typesOf, dragData } from "./item-panel-model.js"
+import { isRealmUuid, realmMarkHtml } from "./realm-items.js"
 
 const APP_ID = "pb-item-panel"
 const ICON = "fa-solid fa-box-open"
@@ -122,7 +123,7 @@ function panelClass() {
       list.innerHTML = hit.map(r => `
         <li class="pb-ip-row" draggable="true" data-uuid="${esc(r.uuid)}" data-tooltip="${esc(r.sourceLabel)}">
           <img src="${esc(r.img || "icons/svg/item-bag.svg")}" alt="" loading="lazy">
-          <span class="pb-ip-name">${esc(r.name)}</span>
+          <span class="pb-ip-name">${esc(r.name)}${isRealmUuid(r.uuid) ? realmMarkHtml() : ""}</span>
           <span class="pb-ip-type">${esc(typeLabel(r.type))}</span>
           ${canAdd ? `<button type="button" class="icon fa-solid fa-plus" data-action="add" data-tooltip="Give to ${esc(this.actor.name)}" aria-label="Give to ${esc(this.actor.name)}"></button>` : ""}
         </li>`).join("") || `<li class="hint">No items match.</li>`

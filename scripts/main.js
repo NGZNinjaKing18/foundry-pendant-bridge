@@ -53,6 +53,8 @@ import {} from "./character-bar.js"   // a "Character" macro type: running it sw
 import {} from "./item-panel.js"     // Item panel window: Compendium tab + sheet Inventory tab buttons
 import { setItemCaptureSender } from "./item-capture.js"   // items handed out during a live game → RealmScreen (item.handout)
 import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver / gold)
+import { importCoreItems } from "./realm-items.js"   // RealmScreen items: green d20 mark on linked items + importing dnd5e's mundane items
+import { setMarketSender, marketsSet, openMarket, closeMarket } from "./market.js"   // RealmScreen local markets: pop-up shop, Buy/Sell in Albuna coins, money readout
 import {} from "./ration-guard.js"   // a D&D Beyond re-import never changes rations
 import { setBestMomentSender, bestMomentGrant, bestMomentClear } from "./best-moment.js"   // Best Moment winner: gold glow + advantage on the first d20
 import { setSessionOverSender, setSessionOver, sessionOverAnswer } from "./session-over.js"   // Session Over window (GM + read-only players)
@@ -657,6 +659,7 @@ setProfilesSender((m) => bridge.send(m))
 setMusicSender((m) => bridge.send(m))
 setListenSender((m) => bridge.send(m))
 setItemCaptureSender((m) => bridge.send(m))
+setMarketSender((m) => bridge.send(m))
 setBestMomentSender((m) => bridge.send(m))
 setSessionOverSender((m) => bridge.send(m))
 
@@ -1565,13 +1568,15 @@ function itemCard(it) {
   try { tags = it.getFlag(MOD, "tags") || [] } catch {}
   let durability = null
   try { durability = it.getFlag(MOD, "durability") || null } catch {}
+  let prices = []
+  try { prices = it.getFlag(MOD, "prices") || [] } catch {}
   return {
     id: it.id, name: it.name, type: it.type, folder: it.folder?.id || null, sort: it.sort ?? 0,
     img: resolveImg(it.img), subtype: sys.type?.value || null, baseItem: sys.type?.baseItem || null,
     rarity: sys.rarity || null, magic: props.includes("mgc"), attunement: sys.attunement || null,
     price: sys.price ? { value: sys.price.value ?? 0, denomination: sys.price.denomination || "gp" } : null,
     weight: sys.weight ? (typeof sys.weight === "object" ? sys.weight.value : sys.weight) : null,
-    quantity: sys.quantity ?? null, props, tags, durability, activities: Object.keys(sys.activities || {}).length, effects: it.effects?.size || 0,
+    quantity: sys.quantity ?? null, props, tags, durability, prices, activities: Object.keys(sys.activities || {}).length, effects: it.effects?.size || 0,
   }
 }
 
@@ -3978,6 +3983,29 @@ async function handleCommand(msg) {
     }
     // ── Any world document by class (Item first): read exactly as stored, change a part, make, copy, delete,
     // and Foundry's own right-click actions. { docType: "Item", id }.
+    // Items phase 2 (RealmScreen item editor): an item's dnd5e activities are merged in by doc.update;
+    // a removed one needs deleting. Effects are embedded Active Effects, created/updated/deleted by id.
+    case "item.activities.delete": {
+      if (!game.user?.isGM) throw new Error("Only the GM can do that")
+      const it = game.items.get(msg.id); if (!it) throw new Error("Item not found: " + msg.id)
+      for (const aid of (msg.ids || [])) {
+        if (!it.system?.activities?.get?.(aid) && !it.system?.activities?.[aid]) continue
+        if (typeof it.deleteActivity === "function") await it.deleteActivity(aid)
+        else await it.update({ [`system.activities.-=${aid}`]: null })
+      }
+      return bridge.reply(msg.reqId, { type: "doc", doc: { ...it.toObject(), img: it.img, imgUrl: resolveImg(it.img) } })
+    }
+    case "item.effects": {
+      if (!game.user?.isGM) throw new Error("Only the GM can do that")
+      const it = game.items.get(msg.id); if (!it) throw new Error("Item not found: " + msg.id)
+      const del = (msg.remove || []).filter(eid => it.effects.get(eid))
+      if (del.length) await it.deleteEmbeddedDocuments("ActiveEffect", del)
+      const upd = (msg.update || []).filter(e => it.effects.get(e._id))
+      const add = [...(msg.create || []), ...(msg.update || []).filter(e => !it.effects.get(e._id))]
+      if (upd.length) await it.updateEmbeddedDocuments("ActiveEffect", upd, { recursive: false, diff: false })
+      if (add.length) await it.createEmbeddedDocuments("ActiveEffect", add, { keepId: true })
+      return bridge.reply(msg.reqId, { type: "doc", doc: { ...it.toObject(), img: it.img, imgUrl: resolveImg(it.img) } })
+    }
     case "doc.get": case "doc.update": case "doc.create": case "doc.delete": case "doc.duplicate":
     case "doc.sheet": case "doc.ownership": case "doc.export": case "doc.import": case "doc.art": {
       const KINDS = { Item: game.items, Actor: game.actors, Scene: game.scenes, JournalEntry: game.journal }
@@ -4432,6 +4460,10 @@ async function handleCommand(msg) {
     case "cards.state":
       return bridge.reply(msg.reqId, { type: "cards.state", ok: true, ...cardsState(msg) })
     // Main menus (scripts/main-menu.js): RealmScreen sends them all; "preview" shows one on the GM's screen.
+    case "items.importCore": return bridge.reply(msg.reqId, { type: "items.importCore", ...(await importCoreItems({ dryRun: !!msg.dryRun })) })
+    case "markets.set": { if (!game.user?.isGM) throw new Error("Only the GM can do that"); return bridge.reply(msg.reqId, { type: "markets.set", ...(await marketsSet(msg)) }) }
+    case "market.open": return bridge.reply(msg.reqId, { type: "market.open", ...(await openMarket(String(msg.id || ""))) })
+    case "market.close": return bridge.reply(msg.reqId, { type: "market.close", ...(await closeMarket()) })
     case "mainmenu.set":
       return bridge.reply(msg.reqId, { type: "mainmenu.set", ...(await setMainMenu(msg)) })
     case "mainmenu.status":
