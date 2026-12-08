@@ -43,10 +43,11 @@ export function listenOn(stored, isGM) {
   if (stored === "0") return false
   return !isGM
 }
-/** 0..1 from what's stored (default 0.8). */
+/** The slider, 0..2 from what's stored (default 0.8): up to 1 = their level, past 1 = a boost on top, to double. */
+export const LISTEN_MAX = 2
 export function listenVol(stored) {
   const n = Number(stored)
-  return stored == null || stored === "" || !Number.isFinite(n) ? 0.8 : Math.max(0, Math.min(1, n))
+  return stored == null || stored === "" || !Number.isFinite(n) ? 0.8 : Math.max(0, Math.min(LISTEN_MAX, n))
 }
 /**
  * Foundry's own Music volume as a multiplier: 1 where Sound levels set it (or Foundry's default 0.5 when the player
@@ -58,10 +59,14 @@ export function foundryMusicScale(current, normal) {
   const n = Number(normal) > 0 ? Number(normal) : 0.5
   return Math.max(0, Math.min(2, c / n))
 }
-/** What plays: 0 while hushed, else the player's level times Foundry's Music scale, capped at full. */
-export function listenTarget({ level, scale = 1, hushed = false }) {
+/**
+ * What plays (a gain): 0 while hushed, else the player's level times Foundry's Music scale, capped at full — then
+ * the slider's boost (past 100 %) on top, so only the slider ever takes it over full (up to 2×, +6 dB).
+ */
+export function listenTarget({ level, scale = 1, hushed = false, boost = 1 }) {
   if (hushed) return 0
-  return Math.max(0, Math.min(1, (Number(level) || 0) * (Number.isFinite(Number(scale)) ? Number(scale) : 1)))
+  const base = Math.max(0, Math.min(1, (Number(level) || 0) * (Number.isFinite(Number(scale)) ? Number(scale) : 1)))
+  return base * Math.max(1, Math.min(LISTEN_MAX, Number(boost) || 1))
 }
 /** What the panel says. */
 export const STATUS_TEXT = {
@@ -75,11 +80,12 @@ export const STATUS_TEXT = {
 }
 /** The row at the top of the music panel. */
 export function listenHtml({ on, status, vol }, esc) {
-  const pct = Math.round(listenVol(vol) * 100)
+  const v = listenVol(vol), pct = Math.round(v * 100)
   const note = STATUS_TEXT[status] || ""
-  return `<div class="pb-music-listen${on ? " pb-music-listen-on" : ""}" style="--pct:${pct}%">` +
+  return `<div class="pb-music-listen${on ? " pb-music-listen-on" : ""}" style="--pct:${(v / LISTEN_MAX) * 100}%">` +
     `<label class="checkbox"><input type="checkbox" data-pbm="listen"${on ? " checked" : ""}> Hear it here</label>` +
-    (on ? `<input type="range" min="0" max="100" step="1" value="${pct}" data-pbm="lvol" aria-label="Music volume here">` : "") +
+    (on ? `<input type="range" min="0" max="${LISTEN_MAX * 100}" step="1" value="${pct}" data-pbm="lvol" aria-label="Music volume here">` +
+      `<span class="pb-music-pct${pct > 100 ? " pb-music-boost" : ""}" data-tooltip="Past 100 % boosts it, only for you">${pct}%</span>` : "") +
     (on && note ? `<span class="pb-music-listen-note${status === "failed" || status === "full" ? " pb-music-listen-bad" : ""}">${esc(note)}</span>` : "") +
     `</div>`
 }
@@ -107,19 +113,49 @@ const vol = () => listenVol(read(VOL_KEY))
 // their background; uncalibrated, the slider as it is — times Foundry's Music volume (foundryMusicScale)
 const coreMusic = () => { try { return game.settings.get("core", "globalPlaylistVolume") } catch { return null } }
 const target = () => {
-  const p = getProfile()
-  return listenTarget({ level: listenLevel(p, vol()), scale: foundryMusicScale(coreMusic(), foundryVolumes(p)?.music), hushed: hushMenu || hushCheck })
+  const p = getProfile(), s = vol()
+  return listenTarget({ level: listenLevel(p, Math.min(1, s)), scale: foundryMusicScale(coreMusic(), foundryVolumes(p)?.music), hushed: hushMenu || hushCheck, boost: s })
 }
+
+// ── playing it: the stream → a gain (can go past full, for the boost) → a limiter that only catches peaks ──
+// The <audio> element still plays the stream, muted (Chrome only feeds a remote stream to Web Audio while an
+// element plays it). No Web Audio → the element plays it itself, at most full volume.
+let ctx = null, gainN = null, srcN = null
+function wire(stream) {
+  const AC = globalThis.AudioContext || globalThis.webkitAudioContext
+  if (!AC) return false
+  try {
+    if (!ctx) {
+      ctx = new AC()
+      gainN = ctx.createGain(); gainN.gain.value = 0
+      const lim = ctx.createDynamicsCompressor()
+      lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.15
+      gainN.connect(lim); lim.connect(ctx.destination)
+    }
+    try { srcN?.disconnect() } catch { /* gone */ }
+    srcN = ctx.createMediaStreamSource(stream); srcN.connect(gainN)
+    return true
+  } catch (e) { console.warn("[pendant-bridge] music boost unavailable:", e); return false }
+}
+const viaGain = () => !!(gainN && srcN)
+const sounding = () => !!audio && !audio.paused && (!viaGain() || ctx.state === "running")
+
 /** Move the volume to where it should be, over `secs` (0 = at once). */
 function settle(secs = 0.4) {
   clearInterval(fadeT)
   if (!audio) return
   const to = target()
-  if (secs <= 0) { audio.volume = to; return }
+  if (viaGain()) {
+    const g = gainN.gain, now = ctx.currentTime
+    g.cancelScheduledValues(now)
+    if (secs <= 0) g.setValueAtTime(to, now); else { g.setValueAtTime(g.value, now); g.setTargetAtTime(to, now, secs / 3) }
+    return
+  }
+  if (secs <= 0) { audio.volume = Math.min(1, to); return }
   const from = audio.volume, t0 = performance.now(), ms = secs * 1000
   fadeT = setInterval(() => {
     const k = Math.min(1, (performance.now() - t0) / ms)
-    audio.volume = Math.max(0, Math.min(1, from + (to - from) * k))
+    audio.volume = Math.max(0, Math.min(1, from + (Math.min(1, to) - from) * k))
     if (k >= 1) clearInterval(fadeT)
   }, 40)
 }
@@ -145,6 +181,8 @@ function drop({ bye = true } = {}) {
   if (peer && bye) up({ kind: "bye", peer })
   peer = null
   clearInterval(fadeT)
+  try { srcN?.disconnect() } catch { /* gone */ }
+  srcN = null
   if (audio) { try { audio.pause(); audio.srcObject = null } catch { /* gone */ } }
 }
 
@@ -168,12 +206,16 @@ export function start() {
 function play() {
   if (!audio) return
   settle(0)
-  audio.play().then(() => { if (pc?.connectionState === "connected") setStatus("on") }).catch(() => {
+  const waitForClick = () => {
     setStatus("click")
     const go = () => { window.removeEventListener("pointerdown", go, true); window.removeEventListener("keydown", go, true); play() }
     window.addEventListener("pointerdown", go, true)
     window.addEventListener("keydown", go, true)
-  })
+  }
+  audio.play()
+    .then(() => (viaGain() && ctx.state !== "running" ? ctx.resume() : null))
+    .then(() => { if (!sounding()) return waitForClick(); if (pc?.connectionState === "connected") setStatus("on") })
+    .catch(waitForClick)
 }
 
 async function onOffer(sdp) {
@@ -186,13 +228,16 @@ async function onOffer(sdp) {
     pc.ontrack = (e) => {
       // a steadier sound for music: a little more buffer (Chrome: jitterBufferTarget, older: playoutDelayHint)
       try { if ("jitterBufferTarget" in e.receiver) e.receiver.jitterBufferTarget = JITTER_MS; else if ("playoutDelayHint" in e.receiver) e.receiver.playoutDelayHint = JITTER_MS / 1000 } catch { /* not offered */ }
-      audio.srcObject = e.streams?.[0] || new MediaStream([e.track]); play()
+      const stream = e.streams?.[0] || new MediaStream([e.track])
+      audio.srcObject = stream
+      audio.muted = wire(stream)   // through the gain: the element only keeps the stream flowing
+      play()
     }
     pc.onconnectionstatechange = () => {
       if (pc !== here) return
       const s = here.connectionState
       clearTimeout(dropT)
-      if (s === "connected") { if (status !== "click") setStatus(audio && !audio.paused ? "on" : "connecting"); if (audio?.paused) play() }
+      if (s === "connected") { if (status !== "click") setStatus(sounding() ? "on" : "connecting"); if (!sounding()) play() }
       else if (s === "failed") { setStatus("failed"); drop({ bye: false }); retryLater() }
       else if (s === "disconnected") dropT = setTimeout(() => { if (pc === here && here.connectionState !== "connected") start() }, 8000)
     }

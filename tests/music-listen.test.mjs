@@ -44,7 +44,7 @@ test("players listen by default, the GM doesn't; a choice in this browser wins",
   assert.equal(L.listenOn("0", false), false)
   assert.equal(L.listenVol(null), 0.8)
   assert.equal(L.listenVol("0.3"), 0.3)
-  assert.equal(L.listenVol("7"), 1)
+  assert.equal(L.listenVol("7"), 2)
   assert.equal(L.listenVol("x"), 0.8)
 })
 
@@ -120,4 +120,43 @@ test("Foundry's own Music volume turns it up and down, measured from where Sound
 
 test("it makes way for the main menu's music and for Sound levels, and follows Foundry's Music slider", () => {
   for (const h of ["pendantBridgeMainMenu", "pendantBridgeSoundCheck", "pendantBridgeAudioProfile", "globalPlaylistVolumeChanged"]) assert.ok(hooks[h]?.length, h)
+})
+
+test("the slider goes to 200 %: past 100 it boosts, only on this player's side", () => {
+  assert.equal(L.listenVol("2"), 2)
+  assert.equal(L.listenVol("5"), 2)
+  assert.equal(L.listenTarget({ level: 0.5, scale: 1, boost: 2 }), 1)          // 100 % level, doubled
+  assert.equal(L.listenTarget({ level: 0.9, scale: 2, boost: 1 }), 1)          // Foundry's slider alone never goes past full
+  assert.equal(L.listenTarget({ level: 0.9, scale: 2, boost: 1.5 }), 1.5)
+  assert.equal(L.listenTarget({ level: 0.5, boost: 2, hushed: true }), 0)
+  const row = L.listenHtml({ on: true, status: "on", vol: "1.5" }, (s) => s)
+  assert.match(row, /max="200"/)
+  assert.match(row, /value="150"/)
+  assert.match(row, /150%/)
+  assert.match(row, /pb-music-boost/)
+  assert.match(row, /--pct:75%/)
+  assert.doesNotMatch(L.listenHtml({ on: true, status: "on", vol: "0.8" }, (s) => s), /pb-music-boost/)
+})
+
+test("with Web Audio it plays through a gain (so it can pass full); the element only keeps the stream flowing", async () => {
+  const gains = []
+  globalThis.AudioContext = class {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {} }
+    createGain() { const g = { gain: { value: 0, cancelScheduledValues() {}, setValueAtTime(v) { g.gain.value = v }, setTargetAtTime(v) { g.gain.value = v } }, connect() {} }; gains.push(g); return g }
+    createDynamicsCompressor() { const p = () => ({ value: 0 }); return { threshold: p(), knee: p(), ratio: p(), attack: p(), release: p(), connect() {} } }
+    createMediaStreamSource() { return { connect() {}, disconnect() {} } }
+    resume() { this.state = "running"; return Promise.resolve() }
+  }
+  L.setListening(true)
+  L.setListenVol(2)
+  const hello = sent.filter(m => m.kind === "hello").at(-1)
+  L.musicRtcDown({ kind: "offer", peer: hello.peer, sdp: "v=0 offer", mid: "b1" })
+  await tick(); await tick(); await tick()
+  const pc = pcs.at(-1)
+  pc.ontrack({ streams: [{ id: "s" }], receiver: {} })
+  await tick()
+  assert.equal(gains.length, 1)
+  assert.ok(gains[0].gain.value > 1, "boosted past full: " + gains[0].gain.value)
+  L.setListening(false)
+  delete globalThis.AudioContext
 })

@@ -176,7 +176,12 @@ function sendVol(r) {
 }
 function onInput(ev) {
   const r = ev.target
-  if (r?.dataset?.pbm === "lvol") { r.closest(".pb-music-listen")?.style.setProperty("--pct", `${r.value}%`); setListenVol(Number(r.value) / 100); return }
+  if (r?.dataset?.pbm === "lvol") {
+    const row = r.closest(".pb-music-listen"), v = Number(r.value) || 0, pct = row?.querySelector(".pb-music-pct")
+    row?.style.setProperty("--pct", `${(v / Number(r.max || 100)) * 100}%`)
+    if (pct) { pct.textContent = `${v}%`; pct.classList.toggle("pb-music-boost", v > 100) }
+    setListenVol(v / 100); return
+  }
   if (r?.dataset?.pbm !== "vol") return
   const tr = r.closest(".pb-music-track")
   const pct = tr?.querySelector(".pb-music-pct")
