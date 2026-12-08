@@ -3,7 +3,8 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   KINDS, SLOTS, tackOf, carryMax, bagsOf, packBags, hexLayout, planMove, planEquip, planTackUp, mayRelay,
-  ownershipFor, kindSystem, abilityMod, sizeUp, totalWeight, spacesByWeight, MOUNT_TYPE,
+  abilityMod, sizeUp, totalWeight, spacesByWeight, MOUNT_TYPE, SRD, SRD_PACKS, isAnimal, kindVehicleSystem,
+  animalThresholds, playersOf, sharesPlayer, guessKind, mountSystemFrom, migrateOldMount,
 } from "../scripts/mount-model.js"
 
 test("the type name is the module-prefixed one Foundry gives a module sub-type", () => {
@@ -120,20 +121,61 @@ test("GM relay: your character ↔ a mount you can see, nothing else", () => {
   assert.equal(mayRelay({ isMount: false, userLevel: 2 }, myHorse), false)  // can't put things on someone else's character
 })
 
-test("ownership: the owner character's players own the mount; old grants we made are removed, others kept", () => {
-  assert.deepEqual(ownershipFor({ default: 0, gm: 3, u1: 3 }, ["u1"], ["u2"]), { default: 0, gm: 3, u2: 3 })
-  assert.deepEqual(ownershipFor({ default: 2, u1: 3 }, [], ["u1"]), { default: 2, u1: 3 })
-  assert.deepEqual(ownershipFor({ u9: 2 }, ["u9"], []), { u9: 2 })     // only OWNER grants are ours to take back
+test("belongs-with = one player EXPLICITLY owns both (Configure Ownership); 'All players' and GMs don't count", () => {
+  const gm = (id) => id === "gm"
+  assert.deepEqual(playersOf({ default: 3, gm: 3, u1: 3, u2: 2 }, gm), ["u1"])
+  assert.equal(sharesPlayer({ u1: 3 }, { default: 0, u1: 3 }, gm), true)
+  assert.equal(sharesPlayer({ u1: 3 }, { default: 3 }, gm), false)          // a template every player owns isn't anyone's horse
+  assert.equal(sharesPlayer({ gm: 3, u1: 3 }, { gm: 3 }, gm), false)        // the GM owning both doesn't tie them
+  assert.equal(sharesPlayer({ u1: 3 }, { u1: 2 }, gm), false)               // seeing it isn't owning it
 })
 
-test("Start from a 5e kind fills stats, attacks and storage", () => {
-  const s = kindSystem("warhorse")
-  assert.equal(s.abilities.str.value, 18); assert.equal(s.attributes.hp.max, 19); assert.equal(s.attributes.movement.walk, 60)
-  assert.deepEqual(s.attacks[0], { name: "Hooves", toHit: "+6", damage: "2d6 + 4", type: "bludgeoning" })
-  assert.equal(kindSystem("cart").attacks.length, 0)
-  assert.equal(kindSystem("nope").kind, "ridingHorse")
-  for (const k of Object.keys(KINDS)) assert.ok(KINDS[k].tack || KINDS[k].bins, k + " has tack or built-in storage")
+test("kinds become dnd5e vehicle data; animals have SRD stat blocks to pull from", () => {
+  const w = kindVehicleSystem("warhorse")
+  assert.equal(w.kind, "warhorse"); assert.equal(w.abilities.str.value, 18); assert.equal(w.traits.size, "lg")
+  assert.deepEqual(w.attributes.ac, { flat: 11, calc: "flat" }); assert.equal(w.attributes.hp.max, 19)
+  assert.equal(w.details.type, "land"); assert.equal(w.attributes.capacity.cargo.value, null)
+  assert.equal(kindVehicleSystem("canoe").details.type, "water"); assert.equal(kindVehicleSystem("canoe").attributes.capacity.cargo.value, 600)
+  assert.equal(kindVehicleSystem("nope").kind, "ridingHorse")
+  for (const k of Object.keys(KINDS)) {
+    assert.ok(KINDS[k].tack || KINDS[k].bins, k + " has tack or built-in storage")
+    if (isAnimal(k)) assert.equal(SRD[k]?.length, SRD_PACKS.length, k + " has an id in each SRD pack")
+  }
+  assert.equal(isAnimal("cart"), false); assert.equal(isAnimal("canoe"), false); assert.equal(isAnimal("mule"), true)
   for (const k of Object.keys(SLOTS)) assert.equal(SLOTS[k].length, 4)
+})
+
+test("an animal carries by Strength (5 / 10 / 15 × size); carts and boats leave it to dnd5e", () => {
+  assert.deepEqual(animalThresholds({ kind: "ridingHorse", str: 16, size: "lg" }), { encumbered: 160, heavilyEncumbered: 320, maximum: 480, mod: 2 })
+  assert.equal(animalThresholds({ kind: "mule", str: 14, size: "med" }).maximum, 420)   // Beast of Burden: counts as Large
+  assert.equal(animalThresholds({ kind: "cart", str: 10, size: "lg" }), null)
+  assert.equal(animalThresholds({ kind: "rowboat", str: 10, size: "lg" }), null)
+})
+
+test("guessing a kind from the names in a real world", () => {
+  const g = { "Riding Horse": "ridingHorse", "Warhorse": "warhorse", "Draft Horse": "draftHorse", "Horse": "ridingHorse", "Bull": "draftHorse",
+    "1 horse cart": "cart", "no horse cart": "cart", "roofed 4 horse cart": "coveredWagon", "Covered Wagon": "coveredWagon", "Pony": "pony", "Mule": "mule" }
+  for (const [name, kind] of Object.entries(g)) assert.equal(guessKind(name), kind, name)
+})
+
+test("Make it a Mount: a dnd5e vehicle keeps its data; an NPC's stats carry over", () => {
+  const veh = mountSystemFrom({ type: "vehicle", name: "Covered Wagon", system: { traits: { size: "lg" }, attributes: { hp: { value: 40, max: 40 } }, crew: { value: [] } } })
+  assert.equal(veh.kind, "coveredWagon"); assert.equal(veh.attributes.hp.max, 40); assert.deepEqual(veh.crew, { value: [] })
+  const npc = mountSystemFrom({ type: "npc", name: "Riding Horse", system: { abilities: { str: { value: 16 }, dex: { value: 10 } }, attributes: { hp: { value: 9, max: 13 }, movement: { walk: "60", fly: "" } }, traits: { size: "lg" } }, prepared: { ac: 10 } })
+  assert.equal(npc.kind, "ridingHorse"); assert.equal(npc.abilities.str.value, 16); assert.deepEqual(npc.attributes.ac, { flat: 10, calc: "flat" })
+  assert.deepEqual(npc.attributes.hp, { value: 9, max: 13 }); assert.equal(npc.attributes.movement.speeds.walk, "60"); assert.equal("fly" in npc.attributes.movement.speeds, false)
+  assert.equal(kindVehicleSystem("pony").attributes.travel.time, 8); assert.equal(kindVehicleSystem("rowboat").attributes.travel.time, 24)
+})
+
+test("v0.159.0 mounts migrate to the dnd5e vehicle shape; new data is left alone", () => {
+  const old = { kind: "mule", size: "med", owner: "abc", pulledBy: [], attacks: [{ name: "Hooves" }], description: "<p>Grey</p>", attributes: { ac: { value: 10 }, hp: { value: 11, max: 11 }, carry: 300 } }
+  const m = migrateOldMount(old)
+  assert.equal(m.traits.size, "med"); assert.deepEqual(m.attributes.ac, { flat: 10, calc: "flat" }); assert.equal(m.attributes.capacity.cargo.value, 300)
+  assert.equal(m.details.biography.value, "<p>Grey</p>"); for (const k of ["owner", "pulledBy", "attacks", "size", "description"]) assert.equal(k in m, false, k)
+  assert.equal("carry" in m.attributes, false)
+  assert.deepEqual(migrateOldMount({ kind: "mule", owner: "", attributes: { movement: { walk: 40, swim: 0, units: "ft" } } }).attributes.movement, { speeds: { walk: 40, swim: 0, fly: 0 }, units: "ft" })
+  const fresh = { kind: "mule", traits: { size: "med" }, attributes: {} }
+  assert.equal(migrateOldMount(fresh), fresh)
 })
 
 test("weights and fallback spaces", () => {

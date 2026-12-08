@@ -33,7 +33,8 @@ import { setPages, whisperCampaign } from "./campaign-page.js"
 import {} from "./group-stack.js"    // dnd5e group tokens: stacked art, pile order, pull-out fan
 import { syncParty, syncTrails, setPartySender, partySwitch, partyGroups } from "./party.js"
 import { syncCaravans } from "./caravans.js"   // RealmScreen's caravans: a vehicle actor + token each, driving the roads
-import { isMount } from "./mount.js"   // our own Mount / Vehicle actor type (pendant-bridge.mount) — works without RealmScreen
+import { isMount, installMounts, mountBags, tackOnIds, tackDollHTML, tackMenu, tackUp as mountTackUp, strip as mountStrip, takeOff as mountTakeOff, isAnimal as mountIsAnimal } from "./mount.js"   // our own Mount / Vehicle actor type (pendant-bridge.mount), built on dnd5e's vehicle — works without RealmScreen
+installMounts()
 import { setTripSender, tripAnswer } from "./trips.js"
 import { setProfilesSender, profilesAnswer } from "./profiles.js"   // GM sidebar tab: RealmScreen's Character Profiles, live
 import { setMusicSender, setMusicState, musicNote } from "./music-panel.js"   // RealmScreen music in the Playlists tab
@@ -5280,7 +5281,7 @@ function ahRefreshPanels(actor) {
         nu.setAttribute("data-ah-actor", key); nu.setAttribute("data-ah-look", look)
         const host = old.parentElement
         old.replaceWith(nu)
-        if (look === "new") ahV2DecorateNative(host, nu._ahCtx)
+        if (look === "new") ahV2DecorateNative(ahRowsHost(a, host), nu._ahCtx)
       }
     }
   }, 0)
@@ -5385,6 +5386,24 @@ function ahSepBins(ctx) {
   if (bins.length) { const sb = ahStrBonus(ctx.actor, ctx.cfg || AH.cfg()); if (sb > 0) bins.push({ binId: "str", label: "Raw strength", kind: "str", cap: sb, types: null, class: "Pack", zone: "bag", color: "#8a6db0" }) }
   for (const b of bins) { b.geom = ahGeom(b.cap); const vc = ahValidCells(b.cap); b.validList = vc.list; b.validSet = vc.set }
   return bins
+}
+/** A Mount's bags (tack that is ON, or a cart's built-in bed) as bins — the same drag / pack / Tidy as a person's
+ *  bag. binId "tk:<bag id>"; saddlebags & panniers take what a pack takes, frames/beds/hulls bulk cargo, a side
+ *  harness long things only (same classes as the old Storage mount points). */
+const AH_TACK_CLASS = { L: "Pack", R: "Pack", rear: "Vehicle", frame: "Vehicle", bed: "Vehicle", hull: "Vehicle", side: "Rack" }
+function ahMountBins(ctx) {
+  return mountBags(ctx.actor).map(b => {
+    const key = String(b.id).split(":").pop(), itemId = String(b.id).indexOf(":") > 0 ? String(b.id).split(":")[0] : null
+    const bin = { binId: "tk:" + b.id, label: b.label, kind: "tack", itemId, where: b.where || "", cap: Number(b.cap) || 0, types: null, class: b.longOnly ? "Rack" : (AH_TACK_CLASS[key] || "Vehicle"), zone: "bag", color: ahColorFor("tk:" + b.id) }
+    bin.geom = ahGeom(bin.cap); const vc = ahValidCells(bin.cap); bin.validList = vc.list; bin.validSet = vc.set
+    return bin
+  })
+}
+/** Where an Anti-Hammer panel's "where is it" chips go: a Mount's panel sits in Tack & Bags, its rows in Cargo. */
+function ahRowsHost(actor, host) {
+  if (!isMount(actor) || !host) return host
+  const app = host.closest && host.closest(".application")
+  return (app && app.querySelector('.tab[data-tab="inventory"]')) || host
 }
 /** (v0.79) Off-body STORAGE bins — world containers the actor tracks (ahStash). Same bin machinery as the
  *  bag (drag/drop/pack via ctx.bins + ahPlaceSep, binId "world:<id>"), but zone:"storage" so they render in
@@ -6001,6 +6020,7 @@ function ahV2StashMenu(ctx, sid, x, y) {
 // where a bag is worn: "on Back" / "on Belt" / "Strength"
 function ahV2BinWhere(ctx, bin) {
   if (bin.kind === "str") return "Strength bonus"
+  if (bin.kind === "tack") return bin.where || ""
   if (bin.kind === "container") { const id = bin.binId.slice(3), s = ctx.worn[id] || (ctx.back.indexOf(id) >= 0 ? "Back" : null); return s ? "on " + (s === "Chest" ? "Armour" : (AH_SLOT_LABEL[s] || s)) : "" }
   if (bin.kind === "gear") { const g = ahGearList(ctx.actor).find(z => "gr:" + z.id === bin.binId); const k = g && ahGearSlotKey(ahGearCatalog()[g.kind]); return k ? "on " + k : "" }
   return ""
@@ -6010,6 +6030,7 @@ function ahV2BinMenu(ctx, binId, x, y) {
   const bin = ctx.binById && ctx.binById[binId]; if (!bin) return
   const inside = []; ctx.placed.forEach((p, uid) => { if (p && !p.of && p.bin === binId) inside.push(uid) })
   const rows = []
+  if (bin.kind === "tack" && bin.itemId) { const ti = ctx.actor.items.get(bin.itemId); if (ti) rows.push({ label: "Take off " + ti.name, sub: inside.length ? "its bags empty out" : "", fn: () => mountTakeOff(ctx.actor, ti.id) }) }
   if (bin.kind === "container") rows.push({ label: "Take it off", sub: inside.length ? inside.length + (inside.length === 1 ? " thing comes out" : " things come out") : "", fn: () => ahUnequip(ctx, binId.slice(3)) })
   else if (bin.kind === "gear") rows.push({ label: "Remove", sub: inside.length ? inside.length + (inside.length === 1 ? " thing comes out" : " things come out") : "", fn: () => { ahSetFlagQuiet(ctx.actor, "ahGear", ahGearList(ctx.actor).filter(z => "gr:" + z.id !== binId)) } })
   if (inside.length) rows.push({ label: "Empty it", sub: "all to not packed", fn: () => { for (const uid of inside) ctx.placed.delete(uid); ahPersistPlace(ctx) } })
@@ -6964,6 +6985,7 @@ async function ahDeleteOutfit(ctx, oid) { try { await ahSetFlagQuiet(ctx.actor, 
  *  lights the matching body region on the figure (markers wired in ahBuildPanel). */
 function ahRenderDoll(ctx) {
   if (!ctx.dollEl) return
+  if (ctx.mount) { ctx.dollEl.innerHTML = tackDollHTML(ctx.actor); return }   // a Mount: tack spots around the animal (scripts/mount.js)
   if (ctx.v2) return ahRenderBodyC(ctx)   // new look: body "C" (figure between two aligned columns), built from scratch
   const occ = ahOccupancy(ctx), caps = ahCaps(ctx), gsrc = ahGrantSources(ctx)
   let anyLocked = false
@@ -7374,7 +7396,8 @@ function ahBuildPanel(actor, opts = {}) {
     units: [], unitById: {}, bundleN: {}, cfg, capEach: capacity,   // capEach + cfg drive the bagMode container gate
     v2, binLegendEls: v2 ? {} : null,
   }
-  const eq = ahBuildEquip(actor, metaById, byId); ctx.worn = eq.worn; ctx.back = eq.back
+  ctx.mount = isMount(actor); ctx.noBody = actor.type === "vehicle"   // a Mount gets a tack body; a plain dnd5e vehicle (cart, crate…) no body at all
+  const eq = ctx.mount || ctx.noBody ? { worn: {}, back: [] } : ahBuildEquip(actor, metaById, byId); ctx.worn = eq.worn; ctx.back = eq.back
   // self-heal evicted gear (clear dnd5e equipped + prune the flag). When a GM is online the
   // GM's sheet-independent ahReconcileEquip handles this; this sheet-side path only fires when
   // NO GM is on, and then only on the single authority owner — so viewers never duplicate writes.
@@ -7386,7 +7409,7 @@ function ahBuildPanel(actor, opts = {}) {
     for (const id of savedIds) if (!nowIds.has(id)) { changed = true; const it = actor.items.get(id); if (it && it.system && ("equipped" in it.system) && it.system.equipped) { try { it.update({ "system.equipped": false }) } catch {} } }
     if (changed) ahSaveEquip(ctx)
   }
-  const wornSet = new Set(ahEquippedIds(ctx))
+  const wornSet = ctx.mount ? tackOnIds(actor) : new Set(ahEquippedIds(ctx))   // tack ON a slot is worn, never packed
   // expand each NON-worn item into bag UNITS: a bundled stackable becomes N separate
   // slot-fillers (uid "itemId#k"); everything else is one unit (uid === itemId).
   for (const it of items) {
@@ -7410,7 +7433,8 @@ function ahBuildPanel(actor, opts = {}) {
   // the bag exists ONLY when a container is equipped; size = per-container slots × #containers
   const containerN = ahEquippedIds(ctx).filter(id => metaById[id] && metaById[id].carryType === "Container").length
   const baseBag = (containerN > 0 ? capacity * containerN : 0) + ahGearStorage(actor)   // containers + add-on storage gear
-  const bagCapacity = baseBag > 0 ? baseBag + ahStrBonus(actor, cfg) : 0                // Strength upgrades a bag you actually have
+  const bagCapacity = ctx.mount ? mountBags(actor).reduce((n, b) => n + (Number(b.cap) || 0), 0)   // a Mount: its tack bags (or a cart's bed)
+    : (baseBag > 0 ? baseBag + ahStrBonus(actor, cfg) : 0)                // Strength upgrades a bag you actually have
   ctx.bagCapacity = bagCapacity
   const vc = ahValidCells(bagCapacity); ctx.validList = vc.list; ctx.validSet = vc.set; ctx.geom = ahGeom(bagCapacity)
   // SEPARATE bag mode: one mini-grid per container. Only when the toggle is on AND the actor has a
@@ -7419,8 +7443,8 @@ function ahBuildPanel(actor, opts = {}) {
   // SEPARATE is the only mode now (one mini hex-grid per container) — the Merged single-pool bag
   // was removed at the user's request. Merged code below stays reachable only as a safety fallback
   // if an actor has a bag but somehow yields no bins (shouldn't happen: a bag needs a container).
-  ctx.bins = bagCapacity > 0 ? ahSepBins(ctx) : []
-  { const sb = ahStorageBins(ctx); if (sb.length) ctx.bins = ctx.bins.concat(sb) }   // (v0.79) off-body world containers — present even with no worn bag
+  ctx.bins = ctx.mount ? ahMountBins(ctx) : (bagCapacity > 0 ? ahSepBins(ctx) : [])
+  if (!ctx.mount) { const sb = ahStorageBins(ctx); if (sb.length) ctx.bins = ctx.bins.concat(sb) }   // (v0.79) off-body world containers — present even with no worn bag
   ctx.binById = {}; for (const b of ctx.bins) ctx.binById[b.binId] = b
   if (ctx.bins.length) { ctx.separate = true; ctx.binHolders = {}; ctx.binCards = {}; ctx.binCapEls = {} }
   // WORN-ONLY (binding): hide items dnd5e has inside a container we're NOT wearing (no it: bin).
@@ -7475,8 +7499,14 @@ function ahBuildPanel(actor, opts = {}) {
   }
 
   // BODY — game-panel doll (figure framed by named gear boxes) + Suit up / Strip / Outfits
-  const bodySec = mkSec("clothes", "ah-sec-body", "Body", "")   // no "· N worn" — keeps Suit up/Strip/Outfits on the header line
-  if (ctx.canArrange) {
+  const bodySec = mkSec("clothes", "ah-sec-body", ctx.mount ? "Tack" : "Body", "")   // no "· N worn" — keeps Suit up/Strip/Outfits on the header line
+  if (ctx.mount) { if (ctx.canArrange && mountIsAnimal(actor.system?.kind)) {   // a Mount: put every carried piece of tack on / take it all off (a cart has none)
+    const up = document.createElement("button"); up.type = "button"; up.className = "ah-act"; up.innerHTML = ahIcon("spark") + " Tack up"; up.title = "Put every carried piece of tack on its spot"
+    up.addEventListener("click", (e) => { e.stopPropagation(); mountTackUp(actor) })
+    const off = document.createElement("button"); off.type = "button"; off.className = "ah-ghostbtn"; off.textContent = "Strip"; off.title = "Take all the tack off (it stays carried)"
+    off.addEventListener("click", (e) => { e.stopPropagation(); mountStrip(actor) })
+    bodySec.ctl.appendChild(up); bodySec.ctl.appendChild(off)
+  } } else if (ctx.canArrange) {
     const suit = document.createElement("button"); suit.type = "button"; suit.className = "ah-act"; suit.innerHTML = ahIcon("spark") + " Suit up"; suit.title = "Auto-equip clothes, armor & packs (not weapons)"
     suit.addEventListener("click", (e) => { e.stopPropagation(); ahSuitUp(ctx) })
     const strip = document.createElement("button"); strip.type = "button"; strip.className = "ah-ghostbtn"; strip.textContent = "Strip"; strip.title = "Unequip everything to loose"
@@ -7494,6 +7524,7 @@ function ahBuildPanel(actor, opts = {}) {
   // that section's content width, with a vertical rule on the right edge that hugs the last item.
   const zonesRow = document.createElement("div"); zonesRow.className = "ah-zones-row"; fitInner.appendChild(zonesRow)
   const bodyZone = document.createElement("div"); bodyZone.className = "ah-zone ah-zone-body"; zonesRow.appendChild(bodyZone)
+  if (ctx.noBody) bodyZone.style.display = "none"   // a plain dnd5e vehicle (cart, crate, sack…) has no body to dress
   bodyZone.appendChild(bodySec.sec)
   const dollEl = document.createElement("div"); dollEl.className = "ah-doll"; ctx.dollEl = dollEl; bodyZone.appendChild(dollEl)
 
@@ -7503,7 +7534,7 @@ function ahBuildPanel(actor, opts = {}) {
     : "no storage"   // keep it short so the band stays as narrow as the grids
   const bagSec = mkSec("back", "ah-sec-bag", "Bag", "· " + bagMetaTxt)
   if (v2) { const tx = ahV2ToastText(ahActorKey(actor), looseBagN); if (tx) { const t = document.createElement("span"); t.className = "ah2-toast"; t.textContent = tx; bagSec.sec.querySelector(".ah-sec-h").appendChild(t) } }
-  if (isGM) {   // GM-only quick toggle for the experimental dnd5e-container binding (also in Module Settings)
+  if (isGM && !ctx.mount) {   // GM-only quick toggle for the experimental dnd5e-container binding (a Mount's bags are its tack, not containers) (also in Module Settings)
     const cur = ahBinding(ctx)
     const bind = document.createElement("button"); bind.type = "button"; bind.className = "ah-ghostbtn" + (cur ? " on" : ""); bind.setAttribute("aria-pressed", cur ? "true" : "false")
     bind.innerHTML = ahIcon(cur ? "check" : "stack") + (cur ? " Linked" : " Link to sheet")
@@ -7517,9 +7548,11 @@ function ahBuildPanel(actor, opts = {}) {
       tidy.addEventListener("click", (e) => { e.stopPropagation(); if (v2) _ahV2Toast = { key: ahActorKey(actor), looseBefore: looseBagN, t: Date.now() }; if (ctx.separate) { ahApplyAutoPackSep(ctx) } else { ctx.placed = ahAutoPack(ctx); ahSavePlace(ctx.actor, ahPlaceObj(ctx)) } })   // setFlag/updateItem re-renders the whole panel with consistent counts
       bagSec.ctl.appendChild(tidy)
     }
+    if (!ctx.mount) {   // a Mount's bags come from its tack (Tack spots above), not the Add menu
     const add = document.createElement("button"); add.type = "button"; add.className = "ah-ghostbtn"; add.innerHTML = ahIcon("plus") + " Add"; add.title = "Add a belt, backpack, pouch…"
     add.addEventListener("click", (e) => { e.stopPropagation(); if (v2) { const r = e.currentTarget.getBoundingClientRect(); ahV2AddMenu(ctx, r.left, r.bottom); return } ahOpenGearMenu(actor, bagSec.ctl, add) })
     bagSec.ctl.appendChild(add)
+    }
   }
   const bagZone = document.createElement("div"); bagZone.className = "ah-zone ah-zone-bag"; zonesRow.appendChild(bagZone)
   bagZone.appendChild(bagSec.sec)
@@ -7630,8 +7663,8 @@ function ahBuildPanel(actor, opts = {}) {
   // STORAGE — off-body world containers + mounts. Own banded section; bins live in ctx.bins (zone:"storage")
   // so they reuse the bag's drag/pack/board-render, but stay OUT of the bag meter. World = one container
   // card; a mount = a card grouping its attachment-point bins (each cargo point is its own bin).
-  const stashEntries = ahStash(actor)
-  if (ctx.canArrange || stashEntries.length) {
+  const stashEntries = ctx.mount ? [] : ahStash(actor)
+  if (!ctx.mount && (ctx.canArrange || stashEntries.length)) {
     const stZone = document.createElement("div"); stZone.className = "ah-zone ah-zone-storage"; fitInner.appendChild(stZone)
     const stSec = mkSec("box", "ah-sec-storage", "Storage", stashEntries.length ? ("· " + stashEntries.length) : "")
     if (ctx.canArrange) {
@@ -7715,6 +7748,13 @@ function ahBuildPanel(actor, opts = {}) {
     trayEl.addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return; if (e.target.closest("[data-use]")) return; const t = e.target.closest("[data-tray]"); if (t) { e.preventDefault(); ahStowItem(ctx, t.getAttribute("data-tray")) } })   // keyboard stow
     if (ctx.holder) ctx.holder.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; const t = e.target.closest("[data-item]"); if (t) ahDragItem(ctx, t.getAttribute("data-item"), "bag", e) })
     dollEl.addEventListener("click", (e) => {
+      if (ctx.mount) {   // a tack spot → what fits there (Anti-Hammer's own menu)
+        const sl = e.target.closest("[data-pbm-slot]"); if (!sl) return
+        e.preventDefault(); e.stopPropagation()
+        const m = tackMenu(actor, sl.getAttribute("data-pbm-slot"))
+        ahV2Menu(ctx, e.clientX, e.clientY, '<div class="ah2-menu-h"><span><b>' + m.head + "</b></span></div>", m.groups)
+        return
+      }
       if (ctx.v2) { ahBodyCClick(ctx, e); return }
       if (e.target.closest(".ah-pickmenu")) return   // events inside an open picker are the menu's own
       const dr = e.target.closest("[data-draw]"); if (dr) { e.preventDefault(); e.stopPropagation(); ahDrawSheathe(ctx, dr.getAttribute("data-draw")); return }
@@ -7783,7 +7823,6 @@ function ahInjectPanel(app, html) {
   const actor = app?.actor || (app?.document?.documentName === "Actor" ? app.document : null)
   if (!actor) return
   if (actor.type === "group" || actor.type === "party") return   // containers of actors, not carriers
-  if (isMount(actor)) return   // a Mount / Vehicle sheet has its own Anti-Hammer tab (tack + bags, scripts/mount.js)
   // Don't rebuild this actor's panel out from under an in-progress drag — defer until it ends.
   if (_ahDrag.active && _ahDrag.actorId === actor.id) { _ahDrag.missed = true; return }
   const root = (html instanceof HTMLElement) ? html : (html && html[0]) ? html[0] : null
@@ -7794,16 +7833,17 @@ function ahInjectPanel(app, html) {
   // ONLY the INVENTORY tab — its CONTENT panel, never the nav link and never the
   // always-visible sheet body (which would show the bag on every tab). If a sheet
   // has no recognizable inventory tab we inject nothing rather than bleed elsewhere.
-  const host = ahInventoryHost(root)
+  const host = isMount(actor) ? root.querySelector('.tab[data-tab="tack"]') : ahInventoryHost(root)   // a Mount: its Tack & Bags tab
   if (!host) return
   // which look: a sheet can pin one (data-ah-look — the dev harness shows both side by side), else the client setting
   let look = root.getAttribute && root.getAttribute("data-ah-look")
   if (!look) { try { look = game.settings.get(MOD, "ahLook") } catch { look = "new" } }
+  if (isMount(actor)) look = "new"   // the tack body only exists in the new look
   let panel
   try { panel = ahBuildPanel(actor, { v2: look === "new" }) } catch (e) { console.warn("[pendant-bridge] AH panel build failed", e); return }
   panel.setAttribute("data-ah-actor", ahActorKey(actor)); panel.setAttribute("data-ah-look", look === "new" ? "new" : "classic")
   host.appendChild(panel)   // at the BOTTOM of the Inventory tab, below the native dnd5e item list
-  if (look === "new") ahV2DecorateNative(host, panel._ahCtx)   // each dnd5e inventory row says where the thing is
+  if (look === "new") ahV2DecorateNative(ahRowsHost(actor, host), panel._ahCtx)   // each dnd5e inventory row says where the thing is
   // (v0.82) keep the player's scroll place: every AH action setFlag→re-renders the sheet, which otherwise
   // snaps to the top (jarring on a long inventory). Track the scroll container's position (never saving 0,
   // so the re-render's reset can't clobber it) and restore it after a RE-render (not the first open).

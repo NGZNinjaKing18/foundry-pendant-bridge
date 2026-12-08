@@ -205,23 +205,108 @@ export function mayRelay(from, to) {
   return ok(from, to) || ok(to, from)
 }
 
-/** Ownership for a mount whose owner character is owned by `userIds` (non-GM). Keeps others; removes our past grants. */
-export function ownershipFor(current, granted, userIds) {
-  const next = { ...(current || {}) }, OWNER = 3
-  for (const id of granted || []) if (!userIds.includes(id) && next[id] === OWNER) delete next[id]
-  for (const id of userIds) next[id] = OWNER
-  return next
+// ── v0.160: the Mount is built ON dnd5e's vehicle (data + sheet) and uses Foundry's own ownership ──
+
+/** dnd5e's own stat blocks for each animal kind (2024 "actors24" first, 2014 SRD "monsters" second). */
+export const SRD = {
+  ridingHorse: ["mmRidingHorse000", "rz8UTUnFT87BsAFR"], warhorse: ["mmWarhorse000000", "T1xZTDCGuvMBSq8d"],
+  draftHorse: ["mmDraftHorse0000", "Bupo3E9X5Ptx6XeT"], pony: ["mmPony0000000000", "PHO4J98zK2p4KNyc"],
+  mule: ["mmMule0000000000", "Vk7uHVkJ5b26gaTh"], camel: ["mmCamel000000000", "FQMFuzzSh73d0Nrd"],
+  elephant: ["mmElephant000000", "jLPhaBnMtAbB5dp1"], mastiff: ["mmMastiff0000000", "YTpL2c3NO4sOn2UA"],
+}
+export const SRD_PACKS = ["dnd5e.actors24", "dnd5e.monsters"]
+export const isAnimal = (key) => { const k = KINDS[key]; return !!k && !k.drawn && !k.bins }
+
+/** dnd5e vehicle-shaped system data for a kind (stats from our table; animals get real 5e stats from SRD on top). */
+export function kindVehicleSystem(key) {
+  const kk = KINDS[key] ? key : "ridingHorse", k = KINDS[kk]
+  const abilities = {}
+  ABILITIES.forEach((a, i) => { abilities[a] = { value: k.abil ? k.abil[i] : (a === "str" || a === "dex" || a === "con" ? 10 : 0) } })
+  return {
+    kind: kk,
+    abilities,
+    traits: { size: k.size },
+    details: { type: k.swim && !k.walk ? "water" : "land" },
+    attributes: {
+      ac: { flat: k.ac, calc: "flat" },
+      hp: { value: k.hp, max: k.hp },
+      movement: { speeds: { walk: k.walk || 0, swim: k.swim || 0 }, units: "ft" },   // dnd5e 6 keeps speeds under movement.speeds
+      capacity: { cargo: { value: k.fixedCarry || null, units: "lb" } },
+      travel: { time: isAnimal(kk) ? 8 : 24 },   // an animal travels a creature's 8-hour day, a boat can go all day
+    },
+  }
 }
 
-/** Fresh system data for "Start from <kind>". */
-export function kindSystem(key) {
-  const k = kindOf(key)
-  const abil = {}
-  ABILITIES.forEach((a, i) => { abil[a] = { value: k.abil ? k.abil[i] : 10 } })
-  return {
-    kind: KINDS[key] ? key : "ridingHorse", size: k.size,
-    abilities: abil,
-    attributes: { ac: { value: k.ac }, hp: { value: k.hp, max: k.hp, temp: 0, tempmax: 0 }, movement: { walk: k.walk || 0, swim: k.swim || 0, fly: 0, units: "ft" }, carry: null },
-    attacks: (k.attacks || []).map(([name, toHit, damage, type]) => ({ name, toHit, damage, type })),
-  }
+/**
+ * An animal's carry thresholds in lb (5e: Str × 5 / 10 / 15 × size; Beast of Burden counts a size up).
+ * Drawn vehicles and boats → null (dnd5e's own cargo / draft-animal rule applies).
+ */
+export function animalThresholds({ kind, str, size }) {
+  if (!isAnimal(kind)) return null
+  const k = KINDS[kind], sz = k.burden ? sizeUp(size || k.size) : (size || k.size), m = SIZE_MULT[sz] || 1, s = Number(str) || 10
+  return { encumbered: s * 5 * m, heavilyEncumbered: s * 10 * m, maximum: s * 15 * m, mod: m }
+}
+
+/** Non-GM users who EXPLICITLY own a document (Configure Ownership), not via the "All players" default. */
+export function playersOf(ownership, isGM) {
+  return Object.entries(ownership || {}).filter(([id, lvl]) => id !== "default" && lvl >= 3 && !isGM(id)).map(([id]) => id)
+}
+/** A character and a mount belong together when one player explicitly owns both. */
+export function sharesPlayer(charOwnership, mountOwnership, isGM) {
+  const mine = new Set(playersOf(charOwnership, isGM))
+  return playersOf(mountOwnership, isGM).some(id => mine.has(id))
+}
+
+/** Best guess of a kind from a name ("Riding Horse", "1 horse cart", "Covered Wagon", "Bull"…). */
+export function guessKind(name) {
+  const n = String(name || "").toLowerCase()
+  if (/covered|roofed/.test(n) && /wagon|cart/.test(n)) return "coveredWagon"
+  if (/wagon/.test(n)) return "wagon"
+  if (/cart|carriage/.test(n)) return "cart"
+  if (/canoe/.test(n)) return "canoe"
+  if (/row\s*boat|boat/.test(n)) return "rowboat"
+  if (/war\s*horse/.test(n)) return "warhorse"
+  if (/draft|bull|\box\b|oxen/.test(n)) return "draftHorse"
+  if (/pony/.test(n)) return "pony"
+  if (/mule|donkey/.test(n)) return "mule"
+  if (/camel/.test(n)) return "camel"
+  if (/elephant|mammoth/.test(n)) return "elephant"
+  if (/mastiff|dog|hound|wolf/.test(n)) return "mastiff"
+  return "ridingHorse"
+}
+
+/**
+ * "Make it a Mount": system data for our type from an existing dnd5e actor.
+ * from: { type: "npc"|"vehicle"|…, name, system (source), prepared: { ac, hpMax, size } }
+ * A vehicle's data already IS vehicle-shaped (kept whole); an NPC's stats are carried over.
+ */
+export function mountSystemFrom(from, kind) {
+  const kk = KINDS[kind] ? kind : guessKind(from.name)
+  if (from.type === "vehicle") return { ...(from.system || {}), kind: kk }
+  const base = kindVehicleSystem(kk), s = from.system || {}, p = from.prepared || {}
+  for (const a of ABILITIES) if (s.abilities?.[a]?.value != null) base.abilities[a] = { value: Number(s.abilities[a].value) || 0 }
+  if (p.ac != null) base.attributes.ac = { flat: Number(p.ac) || 10, calc: "flat" }
+  const hp = Number(s.attributes?.hp?.max ?? p.hpMax)
+  if (hp > 0) base.attributes.hp = { value: Math.min(Number(s.attributes?.hp?.value ?? hp) || hp, hp), max: hp }
+  const mv = s.attributes?.movement || {}, sp = mv.speeds || mv   // dnd5e 6: movement.speeds.walk (older data: movement.walk)
+  base.attributes.movement.speeds = { ...base.attributes.movement.speeds, ...Object.fromEntries(["walk", "swim", "fly", "climb", "burrow"].filter(k => sp[k] != null && sp[k] !== "").map(k => [k, sp[k]])) }
+  if (s.traits?.size || p.size) base.traits.size = s.traits?.size || p.size
+  if (s.details?.biography) base.details.biography = s.details.biography
+  if (s.currency) base.currency = s.currency
+  return base
+}
+
+/** v0.159.0 mounts (our own little schema) → the dnd5e-vehicle shape. Pure; returns the same object when nothing to do. */
+export function migrateOldMount(source) {
+  if (!source || typeof source !== "object" || !("owner" in source || "attacks" in source || "pulledBy" in source || typeof source.size === "string" || typeof source.description === "string")) return source
+  const s = { ...source }
+  if (typeof s.size === "string") { s.traits = { ...(s.traits || {}), size: s.size }; delete s.size }
+  const at = s.attributes = { ...(s.attributes || {}) }
+  if (at.ac && at.ac.value != null && at.ac.flat == null) at.ac = { flat: at.ac.value, calc: "flat" }
+  if (at.carry != null) { at.capacity = { ...(at.capacity || {}), cargo: { value: at.carry, units: "lb" } } }
+  if (at.movement && !at.movement.speeds) { const { walk, swim, fly, units } = at.movement; at.movement = { speeds: { walk: walk || 0, swim: swim || 0, fly: fly || 0 }, units: units || "ft" } }
+  delete at.carry
+  if (typeof s.description === "string") { s.details = { ...(s.details || {}), biography: { value: s.description, public: "" } }; delete s.description }
+  delete s.owner; delete s.pulledBy; delete s.attacks
+  return s
 }

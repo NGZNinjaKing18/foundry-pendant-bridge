@@ -1,126 +1,99 @@
 // ──────────────────────────────────────────────────────────────
-// MOUNT / VEHICLE — our own actor type `pendant-bridge.mount` (module.json documentTypes). Works with RealmScreen
-// NOT connected: nothing here touches the relay.
+// MOUNT / VEHICLE — our own actor type `pendant-bridge.mount` (module.json documentTypes), built ON dnd5e's
+// vehicle: the data model extends dnd5e's VehicleData and the sheet extends dnd5e's VehicleActorSheet, so it
+// looks and behaves like every other dnd5e sheet (Play/Edit, Cargo inventory + weight bar, draft animals,
+// crew, Effects, Description, limited/observer views, party "primary vehicle"). Works with RealmScreen off.
 //
-//   • a horse / mule / cart / wagon / boat a player can OWN (Details › Owner = a character → that character's
-//     players get Owner on it, kept in step by the active GM)
-//   • reach it from the character sheet: a "Mounts" card in the sidebar + a row at the top of the Inventory tab
-//     (click = open, drop an item on it = store it there), and "Store on <mount>" in dnd5e's item menu
-//   • moving things between a character and a mount MOVES them (never a copy); a stack asks how many (Shift = all).
-//     Owning both → done here; otherwise the active GM does it (core User queries, V13+), with checks
-//   • sheet: Inventory (default) · Anti-Hammer (tack slots → bags; world setting can hide it) · Details (5e stats,
-//     attacks, owner, what pulls it, carry limit)
-// Pure parts: mount-model.js (tested) + mount-view.js (HTML). Harness: tests/harness/mount.html.
+//   • who it belongs to = Foundry's own ownership (Configure Ownership). A character and a mount belong
+//     together when one player explicitly owns both — nothing here ever rewrites ownership.
+//   • animals carry Str × 15 × size (5e; Beast of Burden a size up); carts use dnd5e's draft-animal rule
+//   • kinds start from dnd5e's own stat blocks (actors24 / monsters packs) — Hooves etc. are real items
+//   • "Tack & Bags" tab = the Anti-Hammer panel itself (main.js) with a tack body instead of a person
+//   • the character's Inventory shows its mounts in dnd5e's container strip: click = open, drop = store
+//   • moving things between a character and a mount MOVES them (asks how many; Shift = all); not owning
+//     both → the active GM does it (core queries) after checking the player may
+//   • Actors list right-click: "Make it a Mount" (from an NPC / dnd5e vehicle) and "Copy as a dnd5e vehicle"
+// Pure parts: mount-model.js (tested). Hooks are added by installMounts() (main.js calls it), so this file can
+// also be imported on its own for a live preview.
 // ──────────────────────────────────────────────────────────────
 
-import { MOD, MOUNT_TYPE, KINDS, SIZES, ABILITIES, SLOTS, kindOf, tackOf, carryMax, totalWeight, bagsOf, packBags,
-  spacesByWeight, planMove, planEquip, planTackUp, mayRelay, ownershipFor, kindSystem, abilityMod } from "./mount-model.js"
-import { mountSheetHTML, mountCardsHTML, mountStripHTML } from "./mount-view.js"
+import { MOD, MOUNT_TYPE, KINDS, SLOTS, SIZES, kindOf, tackOf, bagsOf, planMove, planEquip, planTackUp, mayRelay,
+  isAnimal, animalThresholds, kindVehicleSystem, mountSystemFrom, migrateOldMount, sharesPlayer, guessKind, SRD, SRD_PACKS } from "./mount-model.js"
 
 const QUERY = `${MOD}.mountMove`
 const DEFAULT_IMG = `modules/${MOD}/assets/mount.svg`
 const NON_PHYSICAL = new Set(["feat", "spell", "class", "subclass", "background", "race", "species", "facility"])
 
 export const isMount = (a) => a?.type === MOUNT_TYPE
-const physical = (it) => !!it && !NON_PHYSICAL.has(it.type) && it.system?.quantity != null
-const weightOf = (it) => { const w = it?.system?.weight; return typeof w === "number" ? w : Number(w?.value) || 0 }
+const physical = (it) => !!it && !NON_PHYSICAL.has(it.type) && it.system?.quantity != null && !(it.type === "weapon" && it.system?.type?.value === "natural")
 const qtyOf = (it) => { const n = Number(it?.system?.quantity ?? 1); return Number.isFinite(n) ? n : 1 }
 const slotOf = (it) => it?.flags?.[MOD]?.mountSlot || null
-const pinOf = (it) => it?.flags?.[MOD]?.mountBag || null
-const imgOf = (it) => it?.img || "icons/svg/item-bag.svg"
 const amActiveGM = () => !!game.user?.isGM && (game.users?.activeGM ? game.users.activeGM.isSelf : true)
 const say = (t, kind = "info") => { try { ui.notifications?.[kind]?.(t) } catch { /* no ui */ } }
+const esc = (x) => String(x ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))
+const isGMId = (id) => !!game.users?.get(id)?.isGM
+const kindLabel = (a) => kindOf(a?.system?.kind).label
 
-/** Anti-Hammer tab on mount sheets (world setting, on by default). */
+/** Tack & Bags tab (world setting, on by default). Off = dnd5e's Cargo tab only. */
 export function ahInUse() { try { return game.settings.get(MOD, "mountAH") !== false } catch { return true } }
+export function tackTabShown(actor) { const k = kindOf(actor?.system?.kind); return ahInUse() && (isAnimal(actor?.system?.kind) || !!k.bins) }
 
-/** Anti-Hammer's own spaces for an item when main.js exposes it, else 1 space per 5 lb. */
-function unitOf(it) {
-  let f = null
-  try { f = globalThis.PendantBridge?.ahItemFoot?.(it) || null } catch { f = null }
-  const spaces = f && Number.isFinite(Number(f.spaces)) ? Math.max(1, Math.ceil(Number(f.spaces))) : spacesByWeight(weightOf(it), qtyOf(it))
-  const long = f ? !!f.long : /\b(spear|pike|lance|staff|quarterstaff|pole|shovel|halberd|glaive|longbow|ladder)\b/i.test(it.name || "")
-  return { id: it.id, name: it.name, type: it.type, qty: qtyOf(it), spaces, long }
-}
-const tackItems = (actor) => actor.items.filter(physical).map(it => ({ id: it.id, name: it.name, flags: it.flags, slot: slotOf(it) }))
-
-/** Carry limit of any actor that might pull a cart (our mounts, or a dnd5e creature's encumbrance max). */
-function pullerMax(id, depth = 0) {
-  const a = game.actors?.get(id); if (!a) return 0
-  if (isMount(a)) return depth > 2 || kindOf(a.system.kind).drawn ? 0 : mountCarry(a, depth + 1).max
-  return Number(a.system?.attributes?.encumbrance?.max) || 0
-}
-/** { value, max, rule } in pounds. */
-export function mountCarry(actor, depth = 0) {
-  const s = actor.system, k = kindOf(s.kind)
-  const c = carryMax({ kind: s.kind, str: s.abilities?.str?.value, size: s.size, override: s.attributes?.carry, pullerMaxes: k.drawn ? (s.pulledBy || []).map(id => pullerMax(id, depth)) : [] })
-  return { value: totalWeight(actor.items.filter(physical).map(it => ({ weight: weightOf(it), qty: qtyOf(it) }))), max: c.max, rule: c.rule }
-}
-/** The mounts a character owns that this user may at least see. */
+// ══ who it belongs to ══════════════════════════════════════════
+/** The mounts that go with a character (one player explicitly owns both) and this user may see. */
 export function mountsOf(actor) {
   if (!actor || isMount(actor)) return []
-  return (game.actors?.contents || []).filter(a => isMount(a) && a.system.owner === actor.id && a.testUserPermission(game.user, "LIMITED"))
+  return (game.actors?.contents || []).filter(m => isMount(m) && sharesPlayer(actor.ownership, m.ownership, isGMId) && m.testUserPermission(game.user, "LIMITED"))
 }
-const mountCardVM = (m) => ({ id: m.id, name: m.name, img: m.img, kindLabel: kindOf(m.system.kind).label, carry: mountCarry(m) })
-
-/** The Anti-Hammer side of a mount: tack on slots, its bags, what's in them. */
-function ahVM(actor) {
-  if (!ahInUse()) return null
-  const k = kindOf(actor.system.kind), items = actor.items.filter(physical)
-  const slots = {}
-  if (k.tack) for (const it of items) {
-    const s = slotOf(it), t = s && tackOf(it)
-    if (!t || !t.fits.includes(s) || slots[s]) continue
-    const owner = game.actors?.get(actor.system.owner)
-    slots[s] = { id: it.id, name: it.name, gives: t.bags.length > 0, sub: t.rider && owner ? "rider: " + owner.name : t.note || "" }
-  }
-  const bags = bagsOf(actor.system.kind, tackItems(actor))
-  const units = items.filter(it => !tackOf(it) && !it.system?.container).map(unitOf)
-  const pins = Object.fromEntries(items.map(it => [it.id, pinOf(it)]).filter(([, p]) => p))
-  const packed = packBags(bags, units, pins)
-  return { tack: !!k.tack, slots, bags: packed.bags, notPacked: packed.notPacked, where: packed.where }
+/** The player characters that go with a mount. */
+export function ridersOf(mount) {
+  return (game.actors?.contents || []).filter(a => !isMount(a) && a.type === "character" && sharesPlayer(a.ownership, mount.ownership, isGMId))
 }
 
-const SECTION_ORDER = [["weapon", "Weapons"], ["equipment", "Equipment"], ["consumable", "Consumables"], ["tool", "Tools"], ["container", "Containers"], ["loot", "Loot"]]
-/** Everything the sheet shows. */
-export function buildVM(actor, sheet = {}) {
-  const s = actor.system, k = kindOf(s.kind), gm = !!game.user?.isGM
-  const canEdit = actor.isOwner, ah = ahVM(actor)
-  const notPacked = new Set((ah?.notPacked || []).map(u => u.id))
-  const rows = actor.items.filter(physical).sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.name.localeCompare(b.name))
-  const inside = (it) => it.system?.container ? actor.items.get(it.system.container)?.name : null
-  const row = (it) => {
-    const t = tackOf(it), sl = slotOf(it)
-    const sub = t ? (sl && t.fits.includes(sl) ? "on " + SLOTS[sl][0] : "carried, not on") : inside(it) ? "in " + inside(it) : ""
-    return { id: it.id, name: it.name, img: imgOf(it), weight: weightOf(it), qty: qtyOf(it), sub, notPacked: notPacked.has(it.id) }
+// ══ tack (Anti-Hammer side) ════════════════════════════════════
+const tackItems = (actor) => actor.items.filter(physical).map(it => ({ id: it.id, name: it.name, flags: it.flags, slot: slotOf(it) }))
+/** The bags the mount has right now (tack that is ON + a cart's built-in bed). Anti-Hammer packs into these. */
+export function mountBags(actor) { return isMount(actor) ? bagsOf(actor.system.kind, tackItems(actor)) : [] }
+/** Items sitting on a tack slot (they're "worn" — never packed). */
+export function tackOnIds(actor) {
+  const out = new Set()
+  for (const it of actor?.items || []) { const s = slotOf(it), t = s && tackOf(it); if (t && t.fits.includes(s)) out.add(it.id) }
+  return out
+}
+const FIG = { horse: "fa-horse", dog: "fa-dog", cart: "fa-cart-flatbed", boat: "fa-sailboat" }
+/** The tack "body": Anti-Hammer's figure-between-two-columns, with the animal (or cart) in the middle. */
+export function tackDollHTML(actor) {
+  const k = kindOf(actor.system.kind), on = {}
+  for (const it of actor.items) { const s = slotOf(it), t = s && tackOf(it); if (t && t.fits.includes(s) && !on[s]) on[s] = it }
+  const fig = k.bins ? (k.swim ? FIG.boat : FIG.cart) : (actor.system.kind === "mastiff" ? FIG.dog : FIG.horse)
+  let h = '<div class="ahc-doll pbm-doll"><div class="ahc-fig pbm-fig"><i class="fa-solid ' + fig + '" aria-hidden="true"></i></div>'
+  if (k.bins) {
+    k.bins.forEach(([key, label, cap], i) => { h += '<div class="ahc-slot l filled pbm-built" style="grid-row:' + (i + 1) + '"><span class="ahc-k">Built in</span><span class="ahc-v">' + esc(label) + " · " + cap + " spaces</span></div>" })
+    return h + "</div>"
   }
-  const sections = []
-  const tack = rows.filter(it => tackOf(it))
-  if (tack.length) sections.push({ key: "tack", label: "Tack", items: tack.map(row) })
-  const known = new Set(SECTION_ORDER.map(([t]) => t))
-  for (const [type, label] of SECTION_ORDER) {
-    const list = rows.filter(it => !tackOf(it) && (it.type === type || (type === "loot" && !known.has(it.type))))
-    if (list.length || type === "consumable") sections.push({ key: type, label, items: list.map(row), always: type === "consumable" && !rows.length })
+  for (const [key, [label, side, row, hint]] of Object.entries(SLOTS)) {
+    const it = on[key]
+    if (it) {
+      const t = tackOf(it), sub = t.bags.length ? (t.bags.length === 1 ? "+1 bag" : "+" + t.bags.length + " bags") : (t.rider ? "rider" : (t.note || ""))
+      h += '<div class="ahc-slot ' + side + ' filled" style="grid-row:' + row + '" data-pbm-slot="' + key + '" data-pbm-it="' + it.id + '" tabindex="0" role="button" aria-label="' + esc(label + ": " + it.name) + '"><span class="ahc-k">' + esc(label) + (sub ? "<i>" + esc(sub) + "</i>" : "") + '</span><span class="ahc-v">' + esc(it.name) + "</span></div>"
+    } else {
+      h += '<div class="ahc-slot ' + side + ' empty" style="grid-row:' + row + '" data-pbm-slot="' + key + '" tabindex="0" role="button" aria-label="' + esc(label) + '"><span class="ahc-k">' + esc(label) + '</span><span class="ahc-v">+ ' + esc(hint) + "</span></div>"
+    }
   }
-  const owner = game.actors?.get(s.owner) || null
-  const speed = k.drawn ? "pulled" : [s.attributes?.movement?.walk ? s.attributes.movement.walk + " ft" : "", s.attributes?.movement?.swim ? "swim " + s.attributes.movement.swim + " ft" : ""].filter(Boolean).join(", ")
-  const carry = mountCarry(actor)
-  const auto = carryMax({ kind: s.kind, str: s.abilities?.str?.value, size: s.size, pullerMaxes: k.drawn ? (s.pulledBy || []).map(id => pullerMax(id)) : [] })
-  const owners = (game.actors?.contents || []).filter(a => !isMount(a) && (a.hasPlayerOwner || a.id === s.owner)).sort((a, b) => a.name.localeCompare(b.name)).map(a => ({ id: a.id, name: a.name }))
-  const pullers = (game.actors?.contents || []).filter(a => a.id !== actor.id && isMount(a) && !kindOf(a.system.kind).drawn).map(a => ({ id: a.id, name: a.name, label: kindOf(a.system.kind).label }))
-  return {
-    id: actor.id, name: actor.name, img: actor.img || DEFAULT_IMG, kindKey: KINDS[s.kind] ? s.kind : "ridingHorse", kindLabel: k.label, icon: k.icon,
-    sizeLabel: SIZES[s.size] || "Large", isVehicle: !!k.bins, canEdit, isGM: gm, tab: sheet.pbTab || "inventory", find: sheet.pbFind || "",
-    ac: s.attributes?.ac?.value ?? 10, hp: { value: s.attributes?.hp?.value ?? 0, max: s.attributes?.hp?.max ?? 0 }, speed,
-    owner: owner ? { id: owner.id, name: owner.name } : null, carry, sections, currency: s.currency || {}, ah,
-    details: {
-      kinds: Object.entries(KINDS).map(([key, v]) => ({ key, label: v.label, group: v.group })), owners, ownerId: s.owner || "",
-      abil: k.abil || !k.bins ? ABILITIES.map(a => ({ key: a, value: s.abilities?.[a]?.value ?? 10, mod: abilityMod(s.abilities?.[a]?.value) })) : [],
-      ac: s.attributes?.ac?.value ?? 10, speed: k.bins ? String(s.attributes?.movement?.swim || 0) : String(s.attributes?.movement?.walk || 0),
-      attacks: s.attacks || [], drawn: !!k.drawn, pullers, pulledBy: s.pulledBy || [],
-      carryOverride: s.attributes?.carry ?? null, carryAuto: auto.max, carryRule: auto.rule, description: s.description || "",
-    },
-  }
+  return h + "</div>"
+}
+/** Menu groups for a tack slot (Anti-Hammer draws them with its own menu). → { head, groups } */
+export function tackMenu(actor, slot) {
+  const [label, , , hint] = SLOTS[slot] || [slot, "", 0, ""]
+  const head = esc(label)
+  if (!actor.isOwner) return { head, groups: [{ title: "", rows: [{ label: actor.name + " isn't yours", off: true, fn: () => {} }] }] }
+  const onIt = actor.items.find(it => slotOf(it) === slot && tackOf(it)?.fits.includes(slot))
+  const here = { title: "", rows: [] }, carried = { title: "Carried on " + actor.name, rows: [] }, rider = { title: "", rows: [] }
+  if (onIt) here.rows.push({ label: "Take off " + onIt.name, sub: tackOf(onIt).bags.length ? "its bags empty out" : "", fn: () => takeOff(actor, onIt.id) })
+  for (const it of actor.items) { if (it.id === onIt?.id) continue; const t = tackOf(it); if (t?.fits.includes(slot)) carried.rows.push({ label: it.name, sub: slotOf(it) ? "on " + SLOTS[slotOf(it)][0] : "", fn: () => equipOn(actor, it.id, slot) }) }
+  for (const pc of ridersOf(actor)) if (pc.isOwner) for (const it of pc.items) { const t = tackOf(it); if (t?.fits.includes(slot)) rider.rows.push({ label: it.name, sub: "from " + pc.name, fn: () => moveItem(it, actor, qtyOf(it), { slot }) }) }
+  const groups = [here, carried, rider].filter(g => g.rows.length)
+  if (!groups.length) groups.push({ title: "", rows: [{ label: "Nothing that fits", sub: "drag " + hint + " onto " + actor.name, off: true, fn: () => {} }] })
+  return { head, groups }
 }
 
 // ══ moving things ══════════════════════════════════════════════
@@ -133,11 +106,10 @@ export async function askHowMany(item, verb, where) {
   if (have <= 1) return have || 1
   const D = foundry?.applications?.api?.DialogV2
   if (!D?.prompt) return have
-  const esc = (x) => String(x ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))
   try {
     return await D.prompt({
       window: { title: verb + " " + where }, classes: ["pb-mount-qty"],
-      content: '<p>How many <b>' + esc(item.name) + "</b>? <span class=\"hint\">(has " + have + ')</span></p><div class="pb-qty"><input type="range" name="r" min="1" max="' + have + '" value="' + have + '"><input type="number" name="n" min="1" max="' + have + '" value="' + have + '" autofocus></div>',
+      content: '<p>How many <b>' + esc(item.name) + "</b>? <span class=\"hint\">(has " + have + ')</span></p><div class="form-group"><input type="range" name="r" min="1" max="' + have + '" value="' + have + '"><input type="number" name="n" min="1" max="' + have + '" value="' + have + '" autofocus></div>',
       render: (ev, dialog) => { const el = dialog?.element || ev?.target?.element; const r = el?.querySelector('[name="r"]'), n = el?.querySelector('[name="n"]'); if (r && n) { r.addEventListener("input", () => { n.value = r.value }); n.addEventListener("input", () => { r.value = n.value }); n.select?.() } },
       ok: { label: verb, icon: "fa-solid fa-check", callback: (e, btn) => Math.max(1, Math.min(have, Math.floor(Number(btn.form.elements.n.value) || have))) },
       rejectClose: false,
@@ -145,11 +117,11 @@ export async function askHowMany(item, verb, where) {
   } catch { return null }
 }
 
-/** Move `n` of `item` onto actor `to` (optionally straight onto a tack slot / into a bag). */
-export async function moveItem(item, to, n, { slot = null, bag = null } = {}) {
+/** Move `n` of `item` onto actor `to` (optionally straight onto a tack slot). */
+export async function moveItem(item, to, n, { slot = null } = {}) {
   const from = item?.parent
   if (!from || !to || from.uuid === to.uuid) return null
-  const payload = { itemUuid: item.uuid, toUuid: to.uuid, n, slot, bag }
+  const payload = { itemUuid: item.uuid, toUuid: to.uuid, n, slot }
   if (from.isOwner && to.isOwner) return applyMove(payload, game.user)
   const gm = game.users?.activeGM
   if (!gm || typeof gm.query !== "function") { say("A GM must be online to move things " + (isMount(to) ? "onto " + to.name : "off " + from.name) + ".", "warn"); return null }
@@ -157,18 +129,18 @@ export async function moveItem(item, to, n, { slot = null, bag = null } = {}) {
   catch (e) { say("Couldn't move " + item.name + ": " + (e?.message || e), "error"); return null }
 }
 /** Store / take with the how-many prompt (Shift = all). */
-export async function moveWithPrompt(item, to, { shift = false, slot = null, bag = null } = {}) {
+export async function moveWithPrompt(item, to, { shift = false, slot = null } = {}) {
   const from = item?.parent; if (!from) return null
   const verb = isMount(to) ? "Store" : "Take", where = isMount(to) ? "on " + to.name : "from " + from.name
   const n = shift || tackOf(item) ? qtyOf(item) : await askHowMany(item, verb, where)
   if (!n) return null
-  const r = await moveItem(item, to, n, { slot, bag })
+  const r = await moveItem(item, to, n, { slot })
   if (r) say((isMount(to) ? "Stored " : "Took ") + (n > 1 ? n + " × " : "") + item.name + " " + where)
   return r
 }
 
 /** The actual move (on a client that owns both, or the active GM). Create first, then take from the source. */
-export async function applyMove({ itemUuid, toUuid, n, slot, bag }, user) {
+export async function applyMove({ itemUuid, toUuid, n, slot }, user) {
   const item = await fromUuid(itemUuid), to = await fromUuid(toUuid), from = item?.parent
   if (!item || !from || !to || to.documentName !== "Actor" || from.documentName !== "Actor") throw new Error("it isn't there any more")
   if (!physical(item)) throw new Error(item.name + " can't be stored")
@@ -181,10 +153,10 @@ export async function applyMove({ itemUuid, toUuid, n, slot, bag }, user) {
     const plan = planMove({ id: item.id, name: item.name, type: item.type, qty: have, tack: isTack },
       to.items.filter(physical).filter(t => !t.system?.container).map(t => ({ id: t.id, name: t.name, type: t.type, qty: qtyOf(t), tack: !!tackOf(t) })), n)
     const onMount = isMount(to)
-    const mountFlags = (data) => {
+    const clean = (data) => {
       data.flags = data.flags || {}; data.flags[MOD] = { ...(data.flags[MOD] || {}) }
-      delete data.flags[MOD].mountSlot; delete data.flags[MOD].mountBag
-      if (onMount && bag) data.flags[MOD].mountBag = bag
+      delete data.flags[MOD].mountSlot
+      if (data.system) { if ("equipped" in data.system) data.system.equipped = false; if (onMount && "attuned" in data.system) data.system.attuned = false }
       return data
     }
     let landedId = null
@@ -193,7 +165,7 @@ export async function applyMove({ itemUuid, toUuid, n, slot, bag }, user) {
       // a container moves with everything in it (dnd5e's own helper keeps the nesting)
       const data = await CONFIG.Item.documentClass.createWithContents([item], { keepId: !to.items.has(item.id) })
       const top = data.find(d => !d.system?.container) || data[0]
-      mountFlags(top); if (top.system) top.system.equipped = false
+      clean(top)
       const made = await CONFIG.Item.documentClass.createDocuments(data, { parent: to, keepId: true })
       landedId = (made.find(d => !d.system?.container) || made[0])?.id
       await item.delete({ deleteContents: true })
@@ -202,12 +174,10 @@ export async function applyMove({ itemUuid, toUuid, n, slot, bag }, user) {
         const t = to.items.get(plan.mergeInto)
         await t.update({ "system.quantity": qtyOf(t) + plan.n }); landedId = t.id
       } else {
-        const data = mountFlags(item.toObject())
+        const data = clean(item.toObject())
         const keepId = plan.sourceLeft === 0 && !to.items.has(item.id)
         if (!keepId) delete data._id
         data.system = { ...(data.system || {}), quantity: plan.n, container: null }
-        if ("equipped" in data.system) data.system.equipped = false
-        if (onMount && "attuned" in data.system) data.system.attuned = false   // a horse doesn't attune
         const [made] = await to.createEmbeddedDocuments("Item", [data], { keepId })
         landedId = made?.id
       }
@@ -227,336 +197,307 @@ export async function equipOn(actor, itemId, slot) {
   await actor.updateEmbeddedDocuments("Item", [{ _id: it.id, [`flags.${MOD}.mountSlot`]: slot }, ...p.off.map(id => ({ _id: id, [`flags.${MOD}.mountSlot`]: null }))])
   return true
 }
-const takeOff = (actor, itemId) => actor.updateEmbeddedDocuments("Item", [{ _id: itemId, [`flags.${MOD}.mountSlot`]: null }])
-async function tackUp(actor) {
+export const takeOff = (actor, itemId) => actor.updateEmbeddedDocuments("Item", [{ _id: itemId, [`flags.${MOD}.mountSlot`]: null }])
+export async function tackUp(actor) {
   const plan = planTackUp(tackItems(actor)), ups = Object.entries(plan).map(([_id, s]) => ({ _id, [`flags.${MOD}.mountSlot`]: s }))
   if (ups.length) await actor.updateEmbeddedDocuments("Item", ups); else say("Nothing more to put on " + actor.name)
 }
-const strip = (actor) => actor.updateEmbeddedDocuments("Item", actor.items.filter(it => slotOf(it)).map(it => ({ _id: it.id, [`flags.${MOD}.mountSlot`]: null })))
-const packInto = (actor, itemId, bagId) => actor.updateEmbeddedDocuments("Item", [{ _id: itemId, [`flags.${MOD}.mountBag`]: bagId }])
-async function splitStack(item) {
-  const q = qtyOf(item); if (q < 2) return
-  const half = Math.floor(q / 2), data = item.toObject(); delete data._id; data.system.quantity = half
-  await item.update({ "system.quantity": q - half }); await item.parent.createEmbeddedDocuments("Item", [data])
-}
+export const strip = (actor) => actor.updateEmbeddedDocuments("Item", actor.items.filter(it => slotOf(it)).map(it => ({ _id: it.id, [`flags.${MOD}.mountSlot`]: null })))
 
-/** "Start from" a 5e kind: stats, attacks, size (keeps name, Cover, inventory, owner, description). */
-async function applyKind(actor, key, { stats }) {
-  const sys = kindSystem(key)
-  const up = { "system.kind": sys.kind, "system.size": sys.size }
-  if (stats) Object.assign(up, { "system.abilities": sys.abilities, "system.attributes.ac": sys.attributes.ac, "system.attributes.hp": sys.attributes.hp, "system.attributes.movement": sys.attributes.movement, "system.attacks": sys.attacks })
+// ══ kinds: dnd5e's own stat blocks ═════════════════════════════
+async function srdActor(key) {
+  for (const [i, packId] of SRD_PACKS.entries()) {
+    const id = SRD[key]?.[i], pack = id && game.packs?.get(packId)
+    if (!pack) continue
+    try { const a = await pack.getDocument(id); if (a) return a } catch { /* next pack */ }
+  }
+  return null
+}
+/** Set the kind; with `stats`, take that kind's numbers (and, for animals, dnd5e's stat block: Hooves & co). */
+export async function applyKind(actor, key, { stats = true } = {}) {
+  const sys = kindVehicleSystem(key), up = { "system.kind": sys.kind }
+  if (stats) {
+    Object.assign(up, { "system.abilities": sys.abilities, "system.traits.size": sys.traits.size, "system.details.type": sys.details.type,
+      "system.attributes.ac.flat": sys.attributes.ac.flat, "system.attributes.ac.calc": "flat", "system.attributes.hp.value": sys.attributes.hp.value, "system.attributes.hp.max": sys.attributes.hp.max,
+      "system.attributes.movement.speeds.walk": sys.attributes.movement.speeds.walk, "system.attributes.movement.speeds.swim": sys.attributes.movement.speeds.swim, "system.attributes.capacity.cargo.value": sys.attributes.capacity.cargo.value,
+      "system.attributes.travel.time": sys.attributes.travel.time,
+      "flags.dnd5e.showVehicleAbilities": isAnimal(sys.kind) })
+  }
+  const src = stats && isAnimal(sys.kind) ? await srdActor(sys.kind) : null
+  if (src) {
+    const s = src.system
+    for (const a of Object.keys(sys.abilities)) if (s.abilities?.[a]?.value != null) up["system.abilities"][a] = { value: s.abilities[a].value }
+    up["system.attributes.ac.flat"] = s.attributes?.ac?.value ?? sys.attributes.ac.flat
+    const hp = Number(s.attributes?.hp?.max) || sys.attributes.hp.max
+    up["system.attributes.hp.value"] = hp; up["system.attributes.hp.max"] = hp
+    const mv = src._source?.system?.attributes?.movement || {}, sp = mv.speeds || mv   // dnd5e 6: movement.speeds.walk
+    for (const k of ["walk", "swim", "fly", "climb"]) if (sp[k] != null && sp[k] !== "") up["system.attributes.movement.speeds." + k] = sp[k]
+    up["system.traits.size"] = s.traits?.size || sys.traits.size
+  }
   await actor.update(up)
-}
-/** Are the stats still exactly what the old kind started with? (then changing kind takes the new kind's stats) */
-function statsUntouched(actor) {
-  const s = actor.system, d = kindSystem(s.kind)
-  return ABILITIES.every(a => s.abilities?.[a]?.value === d.abilities[a].value) && s.attributes?.hp?.max === d.attributes.hp.max && s.attributes?.ac?.value === d.attributes.ac.value
-}
-
-// ══ the sheet ══════════════════════════════════════════════════
-function itemMenu(sheet, target) {
-  const actor = sheet.actor, el = target.closest("[data-item-id]"), item = el && actor.items.get(el.dataset.itemId)
-  if (!item) return []
-  const out = [], ah = ahVM(actor), t = tackOf(item), sl = slotOf(item), edit = actor.isOwner
-  if (edit && ah?.tack && t) {
-    if (sl) out.push({ label: "Take off", icon: "fa-solid fa-arrow-down", onClick: () => takeOff(actor, item.id) })
-    if (sl) for (const o of actor.items) if (o.id !== item.id && tackOf(o)?.fits.includes(sl)) out.push({ label: "Swap for " + o.name, icon: "fa-solid fa-right-left", onClick: () => equipOn(actor, o.id, sl) })
-    for (const f of t.fits) if (f !== sl) out.push({ label: "Put on " + SLOTS[f][0] + (ah.slots[f] ? " (swap " + ah.slots[f].name + ")" : ""), icon: "fa-solid fa-arrow-up", onClick: () => equipOn(actor, item.id, f) })
-  } else if (edit && ah && !t && !item.system?.container) {
-    const here = ah.where[item.id], u = unitOf(item)
-    for (const b of ah.bags) if (b.id !== here && (!b.longOnly || u.long) && b.used + u.spaces <= b.cap)
-      out.push({ label: (here ? "Move to " : "Pack into ") + b.label + " (" + (b.cap - b.used) + " free)", icon: "fa-solid fa-suitcase", onClick: () => packInto(actor, item.id, b.id) })
-  }
-  const owner = game.actors?.get(actor.system.owner)
-  if (owner) out.push({ label: "Give to " + owner.name, icon: "fa-solid fa-hand-holding", onClick: () => moveWithPrompt(item, owner) })
-  if (edit && qtyOf(item) > 1) out.push({ label: "Split stack", icon: "fa-solid fa-arrows-split-up-and-left", onClick: () => splitStack(item) })
-  out.push({ label: edit ? "Edit" : "View", icon: "fa-solid fa-" + (edit ? "pen-to-square" : "eye"), onClick: () => item.sheet?.render(true) })
-  if (edit) out.push({ label: "Delete", icon: "fa-solid fa-trash", onClick: () => (item.deleteDialog ? item.deleteDialog() : item.delete()) })
-  return out
-}
-function slotMenu(sheet, slot) {
-  const actor = sheet.actor, out = []
-  if (!actor.isOwner) return [{ label: actor.name + " isn't yours", icon: "fa-solid fa-lock", onClick: () => {} }]
-  for (const it of actor.items) { const t = tackOf(it); if (t?.fits.includes(slot)) out.push({ label: it.name + (slotOf(it) ? " (on " + SLOTS[slotOf(it)][0] + ")" : ""), icon: "fa-solid fa-arrow-up", onClick: () => equipOn(actor, it.id, slot) }) }
-  const owner = game.actors?.get(actor.system.owner)
-  if (owner?.isOwner) for (const it of owner.items) { const t = tackOf(it); if (t?.fits.includes(slot)) out.push({ label: it.name + " (from " + owner.name + ")", icon: "fa-solid fa-arrow-up", onClick: () => moveItem(it, actor, qtyOf(it), { slot }) }) }
-  if (!out.length) out.push({ label: "Nothing that fits. Drag " + SLOTS[slot][3] + " here", icon: "fa-solid fa-circle-info", onClick: () => {} })
-  return out
-}
-
-export function wireSheet(sheet) {
-  const root = sheet.element, actor = sheet.actor
-  if (!root) return
-  const on = (sel, ev, fn) => root.querySelectorAll(sel).forEach(el => el.addEventListener(ev, (e) => fn(e, el)))
-  on("[data-pbm-tab]", "click", (e, el) => { e.preventDefault(); sheet.pbTab = el.dataset.pbmTab; sheet.render() })
-  on("[data-find]", "input", (e, el) => {
-    sheet.pbFind = el.value; const q = el.value.trim().toLowerCase()
-    root.querySelectorAll(".pbm-row").forEach(r => { r.hidden = !!q && !(r.querySelector("b")?.textContent || "").toLowerCase().includes(q) })
-  })
-  const upd = (path, v) => actor.update({ [path]: v })
-  on("[data-field]", "change", async (e, el) => {
-    const f = el.dataset.field, v = el.value
-    if (f === "name") return upd("name", v.trim() || actor.name)
-    if (f === "hp") return upd("system.attributes.hp.value", Math.max(0, Math.floor(Number(v) || 0)))
-    if (f === "ac") return upd("system.attributes.ac.value", Math.max(0, Math.floor(Number(v) || 0)))
-    if (f === "speed") return upd(kindOf(actor.system.kind).bins ? "system.attributes.movement.swim" : "system.attributes.movement.walk", Math.max(0, Math.floor(Number(String(v).replace(/[^\d.]/g, "")) || 0)))
-    if (f === "carry") return upd("system.attributes.carry", v === "" ? null : Math.max(0, Number(v) || 0))
-    if (f === "description") return upd("system.description", v)
-    if (f === "owner") return upd("system.owner", v)
-    if (f === "pulledBy") return upd("system.pulledBy", v ? [v] : [])
-    if (f === "kind") return applyKind(actor, v, { stats: statsUntouched(actor) })
-  })
-  on("[data-abil]", "change", (e, el) => upd("system.abilities." + el.dataset.abil + ".value", Math.max(0, Math.floor(Number(el.value) || 0))))
-  on("[data-coin]", "change", (e, el) => upd("system.currency." + el.dataset.coin, Math.max(0, Math.floor(Number(el.value) || 0))))
-  on("[data-restat]", "click", () => applyKind(actor, actor.system.kind, { stats: true }))
-  on("[data-tackup]", "click", () => tackUp(actor))
-  on("[data-strip]", "click", () => strip(actor))
-  on("[data-open-actor]", "click", (e, el) => game.actors?.get(el.dataset.openActor)?.sheet?.render(true))
-  on("[data-qty]", "click", (e, el) => {
-    e.stopPropagation(); const it = actor.items.get(el.closest("[data-item-id]")?.dataset.itemId); if (!it) return
-    it.update({ "system.quantity": Math.max(0, qtyOf(it) + Number(el.dataset.qty)) })
-  })
-  on(".pbm-row .pbm-nm", "click", (e, el) => actor.items.get(el.closest("[data-item-id]")?.dataset.itemId)?.sheet?.render(true))
-  on("[data-edit-img]", "click", () => {
-    const FP = foundry?.applications?.apps?.FilePicker?.implementation || globalThis.FilePicker
-    if (FP) new FP({ type: "image", current: actor.img, callback: (path) => actor.update({ img: path }) }).browse?.()
-  })
-  on("[data-roll]", "click", async (e, el) => {
-    const a = (actor.system.attacks || [])[Number(el.closest("[data-attack]")?.dataset.attack)]; if (!a) return
-    const hit = el.dataset.roll === "hit", f = hit ? "1d20 " + (/^[+-]/.test(a.toHit.trim()) ? a.toHit : "+ " + a.toHit) : a.damage
-    try { await new Roll(f).toMessage({ speaker: ChatMessage.getSpeaker({ actor }), flavor: a.name + (hit ? " · to hit" : " · damage (" + a.type + ")") }) } catch (err) { say("Can't roll " + f, "warn") }
-  })
-  // menus: right-click any item; click the ⋮, a hex or a tack slot
-  const CM = foundry?.applications?.ux?.ContextMenu?.implementation || foundry?.applications?.ux?.ContextMenu
-  if (CM && sheet._pbmMenus !== root) {   // the window element outlives re-renders: bind the menus once
-    sheet._pbmMenus = root
-    const right = new CM(root, "[data-item-id]", [], { jQuery: false, fixed: true, onOpen: (t) => { right.menuItems = itemMenu(sheet, t) } })
-    const click = new CM(root, "[data-menu], .pbm-hit, .pbm-slot", [], { eventName: "click", jQuery: false, fixed: true,
-      onOpen: (t) => { click.menuItems = t.matches(".pbm-slot.empty") ? slotMenu(sheet, t.dataset.slot) : itemMenu(sheet, t) } })
+  if (!stats) return
+  // swap the stat-block items (attacks, traits) — physical gear the mount carries is never touched
+  const old = actor.items.filter(it => it.getFlag(MOD, "statBlock")).map(it => it.id)
+  if (old.length) await actor.deleteEmbeddedDocuments("Item", old)
+  if (src) {
+    const add = src.items.filter(it => it.type === "feat" || (it.type === "weapon" && it.system?.type?.value === "natural")).map(it => {
+      const d = it.toObject(); delete d._id; foundry.utils.setProperty(d, `flags.${MOD}.statBlock`, true); return d
+    })
+    if (add.length) await actor.createEmbeddedDocuments("Item", add)
   }
 }
 
-let MountSheetClass = null
+// ══ the sheet: dnd5e's vehicle sheet + a Tack & Bags tab ═══════
 function defineSheet() {
-  const Base = foundry?.applications?.sheets?.ActorSheetV2
-  if (!Base) return null
-  return class MountSheet extends Base {
-    static DEFAULT_OPTIONS = { classes: ["pb-mount"], position: { width: 680, height: 720 }, window: { resizable: true }, form: { submitOnChange: false, closeOnSubmit: false } }
-    pbTab = "inventory"
-    pbFind = ""
-    async _prepareContext(options) { const c = await super._prepareContext(options); c.pbm = buildVM(this.actor, this); return c }
-    async _renderHTML(context) { return mountSheetHTML(context.pbm) }
-    _replaceHTML(result, content) { content.innerHTML = result; content.classList.add("pbm") }
+  const VS = globalThis.dnd5e?.applications?.actor?.VehicleActorSheet
+  if (!VS) return null
+  const parts = {}
+  for (const [k, v] of Object.entries(VS.PARTS)) {
+    if (k === "effects") parts.tack = { container: { classes: ["tab-body"], id: "tabs" }, template: `modules/${MOD}/templates/mount-tack.hbs`, scrollable: [""] }
+    parts[k] = v
+  }
+  const tabs = []
+  for (const t of VS.TABS) {
+    if (t.tab === "effects") tabs.push({ tab: "tack", label: "Tack & Bags", icon: "fa-solid fa-horse", condition: tackTabShown })
+    tabs.push(t)
+  }
+  return class MountSheet extends VS {
+    static DEFAULT_OPTIONS = { classes: ["pb-mount"] }
+    static PARTS = parts
+    static TABS = tabs
+
+    /** an animal's natural weapons (Hooves…) sit with its features, not in the cargo */
+    _assignItemCategories(item) {
+      if (item.type === "weapon" && item.system?.type?.value === "natural") return new Set(["features"])
+      return super._assignItemCategories(item)
+    }
     async _onRender(context, options) {
       await super._onRender(context, options)
-      // DragDrop is bound to ".draggable" by ActorSheetV2; mark what may be dragged
-      if (this.isEditable) this.element.querySelectorAll(".pbm-row, .pbm-slot.filled, .pbm-biglist li").forEach(el => el.classList.add("draggable"))
-      wireSheet(this)
+      try { this._pbKindUI(context) } catch (e) { console.warn("[pendant-bridge] mount kind UI", e) }
+      this.element.classList.toggle("pb-animal", isAnimal(this.actor.system.kind))   // an animal pulls, it isn't pulled: no "Drop draft animal"
     }
-    _canDragStart() { return this.isEditable }
-    _canDragDrop() { return true }   // players who can only see a shared wagon still drop → the GM does it
-    _onDragStart(event) {
-      const el = event.currentTarget?.closest?.("[data-item-id]"), it = el && this.actor.items.get(el.dataset.itemId)
-      if (it) event.dataTransfer.setData("text/plain", JSON.stringify(it.toDragData()))
-    }
-    async _onDropItem(event, item) { return dropOnMount(this, event, item) }
-    async _onDropActor(event, actor) {
-      // drop a horse on a cart = it pulls the cart
-      if (!game.user.isGM || !kindOf(this.actor.system.kind).drawn || !isMount(actor) || actor.id === this.actor.id) return
-      await this.actor.update({ "system.pulledBy": [actor.id] })
-    }
-  }
-}
-export async function dropOnMount(sheet, event, item) {
-  const mount = sheet.actor, slotEl = event.target?.closest?.("[data-slot]"), bagEl = event.target?.closest?.("[data-bag]")
-  const slot = slotEl?.dataset.slot || null, bag = bagEl?.dataset.bag || null
-  if (item.parent?.uuid === mount.uuid) {   // re-arranging on the same mount
-    if (!mount.isOwner) return
-    if (slot) return equipOn(mount, item.id, slot)
-    if (bag) return packInto(mount, item.id, bag)
-    return
-  }
-  if (slot && !tackOf(item)) { say(item.name + " isn't tack. Drop it on a bag instead", "warn"); return }
-  if (!item.parent) {   // from the Items sidebar / a compendium: a new copy, like any sheet
-    if (!mount.isOwner) return
-    const [made] = await mount.createEmbeddedDocuments("Item", [item.toObject()])
-    if (made && slot) await equipOn(mount, made.id, slot)
-    if (made && bag) await packInto(mount, made.id, bag)
-    return
-  }
-  return moveWithPrompt(item, mount, { shift: !!event.shiftKey, slot, bag })
-}
-
-// ══ the character sheet: Mounts card + Inventory row ═══════════
-let lastDropShift = false
-export function injectCharacter(app, html) {
-  const actor = app?.actor || app?.document
-  if (!actor || actor.documentName !== "Actor" || isMount(actor)) return
-  const root = html instanceof HTMLElement ? html : html?.[0]
-  if (!root?.querySelectorAll) return
-  root.querySelectorAll(".pbm-cards, .pbm-strip").forEach(n => n.remove())
-  const mounts = mountsOf(actor)
-  if (!mounts.length) return
-  const vms = mounts.map(mountCardVM)
-  const sidebar = root.querySelector(".sidebar")
-  if (sidebar) {
-    const wrap = document.createElement("div"); wrap.innerHTML = mountCardsHTML(vms)
-    const card = sidebar.querySelector(":scope > .card")
-    card ? card.after(...wrap.children) : sidebar.prepend(...wrap.children)
-  }
-  const inv = root.querySelector('.tab[data-tab="inventory"], section[data-tab="inventory"]')
-  if (inv) { const wrap = document.createElement("div"); wrap.innerHTML = mountStripHTML(vms); inv.prepend(...wrap.children) }
-  root.querySelectorAll("[data-pbm-mount]").forEach(el => {
-    const mount = game.actors.get(el.dataset.pbmMount); if (!mount) return
-    el.addEventListener("click", (e) => { if (e.target.closest("button") && !e.target.closest("[data-pbm-open]")) return; mount.sheet?.render(true) })
-    el.addEventListener("dragover", (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add("drop-ok") })
-    el.addEventListener("dragleave", () => el.classList.remove("drop-ok"))
-    el.addEventListener("drop", async (e) => {
-      e.preventDefault(); e.stopPropagation(); el.classList.remove("drop-ok")
-      let data = null; try { data = JSON.parse(e.dataTransfer.getData("text/plain")) } catch { return }
-      if (data?.type !== "Item" || !data.uuid) return
-      const item = await fromUuid(data.uuid)
-      if (!item || item.parent?.uuid !== actor.uuid) { say("Drag things from " + actor.name + "'s own inventory onto " + mount.name, "warn"); return }
-      moveWithPrompt(item, mount, { shift: e.shiftKey })
-    })
-  })
-}
-
-// ══ registration ═══════════════════════════════════════════════
-function defineModel() {
-  const TDM = foundry?.abstract?.TypeDataModel, f = foundry?.data?.fields
-  if (!TDM || !f) return null
-  const int = (initial, o = {}) => new f.NumberField({ required: true, nullable: false, integer: true, initial, ...o })
-  return class MountData extends TDM {
-    static defineSchema() {
-      return {
-        kind: new f.StringField({ required: true, blank: false, initial: "ridingHorse" }),
-        size: new f.StringField({ required: true, blank: false, initial: "lg" }),
-        abilities: new f.SchemaField(Object.fromEntries(ABILITIES.map((a, i) => [a, new f.SchemaField({ value: int(KINDS.ridingHorse.abil[i], { min: 0 }) })]))),
-        attributes: new f.SchemaField({
-          ac: new f.SchemaField({ value: int(10, { min: 0 }) }),
-          hp: new f.SchemaField({ value: int(13, { min: 0 }), max: int(13, { min: 0 }), temp: int(0, { min: 0 }), tempmax: int(0) }),
-          movement: new f.SchemaField({ walk: int(60, { min: 0 }), swim: int(0, { min: 0 }), fly: int(0, { min: 0 }), units: new f.StringField({ initial: "ft" }) }),
-          carry: new f.NumberField({ required: false, nullable: true, initial: null, min: 0 }),
-        }),
-        attacks: new f.ArrayField(new f.SchemaField({ name: new f.StringField(), toHit: new f.StringField(), damage: new f.StringField(), type: new f.StringField() }),
-          { initial: KINDS.ridingHorse.attacks.map(([name, toHit, damage, type]) => ({ name, toHit, damage, type })) }),
-        owner: new f.StringField({ required: true, blank: true, initial: "" }),
-        pulledBy: new f.ArrayField(new f.StringField()),
-        currency: new f.SchemaField(Object.fromEntries(["pp", "gp", "ep", "sp", "cp"].map(c => [c, int(0, { min: 0 })]))),
-        description: new f.HTMLField({ required: true, blank: true, initial: "" }),
+    /** the kind under the name: a label in Play, a picker in Edit */
+    _pbKindUI(context) {
+      const box = this.element.querySelector(".sheet-sidebar .name"); if (!box) return
+      box.querySelectorAll(".pb-mount-kind").forEach(n => n.remove())
+      const k = kindOf(this.actor.system.kind)
+      if (!context.editable) {
+        const em = box.querySelector("em")
+        if (em) em.textContent = isAnimal(this.actor.system.kind) ? k.label : k.label + " · " + em.textContent
+        return
       }
+      const opts = Object.entries(KINDS).map(([key, v]) => '<option value="' + key + '"' + (key === this.actor.system.kind ? " selected" : "") + ">" + esc(v.label) + "</option>").join("")
+      const row = document.createElement("div"); row.className = "pb-mount-kind"
+      row.innerHTML = '<select class="unselect" aria-label="Kind">' + opts + '</select><button type="button" class="unbutton" data-tooltip="Use dnd5e\'s stats for this kind" aria-label="Use dnd5e\'s stats"><i class="fa-solid fa-rotate" inert></i></button>'
+      box.appendChild(row)
+      const sel = row.querySelector("select")
+      sel.addEventListener("change", async (e) => {
+        e.stopPropagation()
+        const key = sel.value, D = foundry?.applications?.api?.DialogV2
+        const stats = D?.confirm ? await D.confirm({ window: { title: "Change kind" }, content: "<p>Also use the " + esc(KINDS[key].label) + "'s stats (abilities, HP, AC, speed" + (isAnimal(key) ? ", attacks" : "") + ")?</p>", rejectClose: false }) : true
+        applyKind(this.actor, key, { stats: !!stats })
+      })
+      row.querySelector("button").addEventListener("click", (e) => { e.stopPropagation(); applyKind(this.actor, this.actor.system.kind, { stats: true }) })
     }
+    // drops: a player who can only see a shared wagon may still drop onto it — the GM does the move
+    _canDragDrop() { return true }
+    async _onDropItem(event, item) {
+      const from = item?.parent
+      if (from?.documentName === "Actor" && from.uuid !== this.actor.uuid) {
+        if (this.constructor.unsupportedItemTypes?.has(item.type) || !physical(item)) { say(item.name + " can't be stored on " + this.actor.name, "warn"); return }
+        const slot = event.target?.closest?.("[data-pbm-slot]")?.dataset.pbmSlot || null
+        return moveWithPrompt(item, this.actor, { shift: !!event.shiftKey, slot: slot && tackOf(item)?.fits.includes(slot) ? slot : null })
+      }
+      if (!this.actor.isOwner) return
+      return super._onDropItem(event, item)
+    }
+    /** our own animals can pull our carts (dnd5e's draft area only takes creatures) */
+    async _onDropActor(event, actor) {
+      if (isMount(actor) && isAnimal(actor.system.kind) && actor.id !== this.actor.id) {
+        if (!this.isEditable || !kindOf(this.actor.system.kind).drawn) return
+        return this._onAdjustCrew(actor, "draft")
+      }
+      return super._onDropActor(event, actor)
+    }
+  }
+}
+
+// ══ the data: dnd5e's vehicle + a kind ═════════════════════════
+function defineModel() {
+  const VD = globalThis.dnd5e?.dataModels?.actor?.VehicleData, f = foundry?.data?.fields
+  if (!VD || !f) return null
+  return class MountData extends VD {
+    static defineSchema() {
+      return { ...super.defineSchema(), kind: new f.StringField({ required: true, blank: false, initial: "ridingHorse" }) }
+    }
+    static migrateData(source) {
+      const m = migrateOldMount(source)
+      if (m !== source) { for (const k of Object.keys(source)) delete source[k]; Object.assign(source, m) }
+      return super.migrateData(source)
+    }
+    /** dnd5e's party sheet lists members by section — without this a mount silently vanishes from Members */
+    get groupSection() { return "vehicle" }
     prepareDerivedData() {
-      super.prepareDerivedData?.()
-      for (const a of ABILITIES) if (this.abilities[a]) this.abilities[a].mod = abilityMod(this.abilities[a].value)
-      const hp = this.attributes.hp
-      hp.effectiveMax = Math.max(0, (hp.max || 0) + (hp.tempmax || 0)); hp.damage = hp.effectiveMax - (hp.value || 0)
-      hp.pct = hp.effectiveMax ? Math.max(0, Math.min(100, (hp.value / hp.effectiveMax) * 100)) : 0
-      // what dnd5e reads when a mount joins a fight (initiative) — a plain Dex check, no proficiency
-      const dex = this.abilities.dex?.mod ?? 0
-      this.attributes.init = { ability: "dex", mod: dex, bonus: 0, total: dex, prof: { multiplier: 0, hasProficiency: false, term: "0", flat: 0 } }
-      this.attributes.prof = 2
-    }
-    getRollData() {
-      const abilities = {}
-      for (const a of ABILITIES) abilities[a] = { value: this.abilities[a]?.value ?? 10, mod: this.abilities[a]?.mod ?? 0 }
-      return { abilities, attributes: { ac: this.attributes.ac.value, hp: { ...this.attributes.hp }, init: this.attributes.init, prof: 2, movement: { ...this.attributes.movement } }, prof: 2 }
+      super.prepareDerivedData()
+      // an animal carries by Strength (5e), not by a cargo number — unless a cargo number is set by hand
+      const t = animalThresholds({ kind: this.kind, str: this.abilities?.str?.value, size: this.traits?.size })
+      const e = this.attributes?.encumbrance
+      if (!t || !e || this.attributes.capacity?.cargo?.value) return
+      e.thresholds = { encumbered: t.encumbered, heavilyEncumbered: t.heavilyEncumbered, maximum: t.maximum }
+      e.max = t.maximum; e.mod = t.mod
+      e.stops = { encumbered: (t.encumbered * 100) / t.maximum, heavilyEncumbered: (t.heavilyEncumbered * 100) / t.maximum }
+      e.pct = Math.max(0, Math.min(100, ((e.value || 0) * 100) / t.maximum))
+      e.encumbered = (e.value || 0) > t.heavilyEncumbered
     }
     async _preCreate(data, options, user) {
-      if ((await super._preCreate?.(data, options, user)) === false) return false
-      const grid = { tiny: 0.5, sm: 1, med: 1, lg: 2, huge: 3, grg: 4 }[this.size] || 1
-      const up = { "prototypeToken.actorLink": true }
-      if (!foundry.utils.hasProperty(data, "prototypeToken.width")) Object.assign(up, { "prototypeToken.width": grid, "prototypeToken.height": grid })
+      if ((await super._preCreate(data, options, user)) === false) return false
+      const up = {}
+      // someone's own horse: one linked token that IS this actor (so what it carries is the same on every scene)
+      if (!foundry.utils.hasProperty(data, "prototypeToken.actorLink")) up["prototypeToken.actorLink"] = true
       if (!foundry.utils.hasProperty(data, "prototypeToken.disposition")) up["prototypeToken.disposition"] = CONST.TOKEN_DISPOSITIONS?.FRIENDLY ?? 1
+      // a brand-new mount gets its kind's stats after it exists (needs the compendium → createActor hook)
+      if (!foundry.utils.hasProperty(data, "system.abilities")) up[`flags.${MOD}.fresh`] = true
+      if (isAnimal(this.kind) && !foundry.utils.hasProperty(data, "flags.dnd5e.showVehicleAbilities")) up["flags.dnd5e.showVehicleAbilities"] = true
       this.parent.updateSource(up)
     }
   }
 }
 
-/** The active GM keeps a mount's ownership in step with its owner character's players. */
-async function syncOwnership(mount) {
-  if (!isMount(mount) || !amActiveGM()) return
-  const owner = game.actors?.get(mount.system.owner)
-  const users = owner ? game.users.filter(u => !u.isGM && owner.testUserPermission(u, "OWNER")).map(u => u.id) : []
-  const granted = mount.getFlag(MOD, "granted") || []
-  const next = ownershipFor(mount.ownership, granted, users), up = {}
-  for (const id of new Set([...Object.keys(mount.ownership || {}), ...Object.keys(next)])) {
-    if (next[id] === mount.ownership?.[id]) continue
-    up["ownership." + id] = next[id] ?? (CONST.DOCUMENT_OWNERSHIP_LEVELS?.INHERIT ?? -1)
-  }
-  const same = granted.length === users.length && granted.every(id => users.includes(id))
-  if (!Object.keys(up).length && same) return
-  up[`flags.${MOD}.granted`] = users
-  await mount.update(up)
-}
-const rerenderOwner = (mount) => { const o = game.actors?.get(mount?.system?.owner); if (o?.sheet?.rendered) o.sheet.render(false) }
-const rerenderMounts = () => { for (const a of game.actors?.contents || []) if (isMount(a) && a.sheet?.rendered) a.sheet.render(false) }
-
-Hooks.once("init", () => {
-  // the GM side of a move (a player who doesn't own both actors asks the active GM; core User queries, V13+)
-  if (CONFIG.queries) CONFIG.queries[QUERY] = async (data, ctx) => {
-    if (!amActiveGM()) throw new Error("not the active GM")
-    const user = ctx?.user
-    if (!user) throw new Error("unknown user")
-    return applyMove(data, user)
-  }
-  game.settings.register(MOD, "mountAH", {
-    name: "Mount / Vehicle: Anti-Hammer tab", hint: "Show tack slots and bags on Mount / Vehicle sheets. Off = the inventory list and the pounds limit only.",
-    scope: "world", config: true, type: Boolean, default: true, onChange: rerenderMounts,
-  })
-  const Model = defineModel()
-  if (!Model) return
-  CONFIG.Actor.dataModels[MOUNT_TYPE] = Model
-  try { CONFIG.Actor.typeIcons = CONFIG.Actor.typeIcons || {}; CONFIG.Actor.typeIcons[MOUNT_TYPE] = "fa-solid fa-horse" } catch { /* older core */ }
-  try { CONFIG.Actor.trackableAttributes = CONFIG.Actor.trackableAttributes || {}; CONFIG.Actor.trackableAttributes[MOUNT_TYPE] = { bar: ["attributes.hp"], value: ["attributes.ac.value", "attributes.movement.walk"] } } catch { /* older core */ }
-  try { if (CONFIG.DND5E?.defaultArtwork?.Actor) CONFIG.DND5E.defaultArtwork.Actor[MOUNT_TYPE] = DEFAULT_IMG } catch { /* not dnd5e */ }
-  MountSheetClass = defineSheet()
-  if (MountSheetClass) {
-    const DSC = foundry?.applications?.apps?.DocumentSheetConfig
-    const opts = { types: [MOUNT_TYPE], makeDefault: true, label: "Mount / Vehicle" }
-    if (DSC?.registerSheet) DSC.registerSheet(Actor, MOD, MountSheetClass, opts)
-    else foundry?.documents?.collections?.Actors?.registerSheet?.(MOD, MountSheetClass, opts)
-  }
-})
-
-Hooks.once("ready", () => {
-  document.addEventListener("drop", (e) => { lastDropShift = !!e.shiftKey }, true)
-  if (amActiveGM()) for (const a of game.actors?.contents || []) if (isMount(a) && a.system.owner) syncOwnership(a)
-})
-
-// a thing dragged OFF a mount onto a character sheet MOVES (dnd5e would copy it)
-Hooks.on("dropActorSheetData", (actor, sheet, data) => {
-  if (!actor || isMount(actor) || data?.type !== "Item" || !data.uuid) return
-  let item = null; try { item = fromUuidSync(data.uuid) } catch { item = null }
-  if (!item?.parent || !isMount(item.parent) || item.parent.uuid === actor.uuid) return
-  moveWithPrompt(item, actor, { shift: lastDropShift })
-  return false
-})
-
-for (const h of ["renderActorSheetV2", "renderActorSheet"]) Hooks.on(h, (app, html) => { try { injectCharacter(app, html) } catch (e) { console.warn("[pendant-bridge] mount card failed", e) } })
-
-// dnd5e's item menu on a character: "Store on <mount>" / "Put on <mount> · <slot>"
-Hooks.on("dnd5e.getItemContextOptions", (item, menuItems) => {
-  const actor = item?.parent
-  if (!actor || isMount(actor) || !physical(item) || !Array.isArray(menuItems)) return
+// ══ the character sheet: mounts in dnd5e's container strip ═════
+let lastDropShift = false
+export function injectCharacter(app, html) {
+  const actor = app?.actor || app?.document
+  if (!actor || actor.documentName !== "Actor" || isMount(actor) || actor.type === "vehicle" || actor.type === "group") return
+  const root = html instanceof HTMLElement ? html : html?.[0]
+  if (!root?.querySelectorAll) return
+  root.querySelectorAll(".pb-mount-tile").forEach(n => n.remove())
+  const strip = root.querySelector('.tab[data-tab="inventory"] ul.containers')
+  if (!strip) return
   for (const m of mountsOf(actor)) {
-    const t = tackOf(item)
-    if (t && ahInUse() && kindOf(m.system.kind).tack) for (const s of t.fits) menuItems.push({ label: "Put on " + m.name + " · " + SLOTS[s][0], name: "Put on " + m.name, icon: "fa-solid fa-horse", group: "pendant-mount", onClick: () => moveItem(item, m, qtyOf(item), { slot: s }), callback: () => moveItem(item, m, qtyOf(item), { slot: s }) })
-    else menuItems.push({ label: "Store on " + m.name, name: "Store on " + m.name, icon: "fa-solid fa-horse", group: "pendant-mount", onClick: () => moveWithPrompt(item, m), callback: () => moveWithPrompt(item, m) })
+    const enc = m.system.attributes?.encumbrance || {}
+    const pct = Number.isFinite(enc.max) && enc.max > 0 ? Math.round(Math.min(100, (enc.value * 100) / enc.max)) : 0
+    const li = document.createElement("li")
+    li.className = "container pb-mount-tile"; li.dataset.uuid = m.uuid; li.dataset.pbMount = m.id
+    const tip = m.name + " · " + kindLabel(m) + (Number.isFinite(enc.max) && enc.max > 0 ? " · " + Math.round(enc.value) + " / " + Math.round(enc.max) + " lb" : "")
+    li.innerHTML = '<a class="item-action" data-action="showDocument" data-tooltip="' + esc(tip) + '" aria-label="' + esc(tip) + '">'
+      + (Number.isFinite(enc.max) && enc.max > 0 ? '<div class="meter progress" role="meter" aria-valuemin="0" aria-valuenow="' + pct + '" aria-valuemax="100" style="--bar-percentage: ' + pct + '%"></div>' : "")
+      + '<img src="' + esc(m.img || DEFAULT_IMG) + '" alt="' + esc(m.name) + '" draggable="false"><i class="equipped fa-solid fa-horse" inert></i></a>'
+    li.addEventListener("dragover", (e) => { e.preventDefault(); e.stopPropagation(); li.classList.add("pb-drop") })
+    li.addEventListener("dragleave", () => li.classList.remove("pb-drop"))
+    li.addEventListener("drop", async (e) => {
+      e.preventDefault(); e.stopPropagation(); li.classList.remove("pb-drop")
+      let data = null; try { data = JSON.parse(e.dataTransfer.getData("text/plain")) } catch { return }
+      if (data?.type !== "Item" || !data.uuid) return
+      const item = await fromUuid(data.uuid)
+      if (!item || item.parent?.uuid !== actor.uuid) { say("Drag things from " + actor.name + "'s own inventory onto " + m.name, "warn"); return }
+      moveWithPrompt(item, m, { shift: e.shiftKey })
+    })
+    strip.appendChild(li)
   }
-})
+}
 
-// keep ownership + the character's mount card in step
-Hooks.on("createActor", (a) => { if (isMount(a)) { syncOwnership(a); rerenderOwner(a) } })
-Hooks.on("updateActor", (a, changes) => {
-  if (isMount(a)) {
-    if (foundry.utils.hasProperty(changes, "system.owner")) { syncOwnership(a); for (const o of game.actors?.contents || []) if (!isMount(o) && o.sheet?.rendered) o.sheet.render(false) }
-    else rerenderOwner(a)
-    // a cart pulled by this one recomputes its limit
-    for (const c of game.actors?.contents || []) if (isMount(c) && (c.system.pulledBy || []).includes(a.id) && c.sheet?.rendered) c.sheet.render(false)
-  } else if (changes?.ownership) for (const m of game.actors?.contents || []) if (isMount(m) && m.system.owner === a.id) syncOwnership(m)
-})
-for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, (it) => { const a = it?.parent; if (isMount(a)) rerenderOwner(a) })
+// ══ Actors list: Make it a Mount / Copy as a dnd5e vehicle ════
+async function makeMount(src) {
+  const kind = guessKind(src.name)
+  const system = mountSystemFrom({ type: src.type, name: src.name, system: src.toObject().system, prepared: { ac: src.system?.attributes?.ac?.value, hpMax: src.system?.attributes?.hp?.max, size: src.system?.traits?.size } }, kind)
+  const keep = src.items.filter(it => it.type !== "spell" && it.type !== "class" && it.type !== "subclass" && it.type !== "background" && it.type !== "race").map(it => it.toObject())
+  const d = src.toObject()
+  const made = await Actor.implementation.create({ name: d.name, img: d.img, folder: d.folder, ownership: d.ownership, prototypeToken: { ...d.prototypeToken, actorLink: true },
+    type: MOUNT_TYPE, system, items: keep, flags: { dnd5e: { showVehicleAbilities: isAnimal(kind) }, [MOD]: { madeFrom: src.uuid } } })
+  if (made) { say(made.name + " is now a Mount / Vehicle (" + KINDS[kind].label + "). The original " + src.type + " is still there."); made.sheet?.render(true) }
+}
+async function copyAsVehicle(src) {
+  const d = src.toObject(), system = { ...d.system }; delete system.kind
+  const made = await Actor.implementation.create({ name: d.name, img: d.img, folder: d.folder, ownership: d.ownership, prototypeToken: d.prototypeToken, type: "vehicle", system, items: d.items, flags: d.flags })
+  if (made) { say("Copied " + made.name + " as a dnd5e vehicle. The Mount is still there."); made.sheet?.render(true) }
+}
 
-export { MountSheetClass }
+// ══ registration ═══════════════════════════════════════════════
+let MountSheetClass = null
+const rerenderOwners = (mount) => { for (const a of ridersOf(mount)) if (a.sheet?.rendered) a.sheet.render(false) }
+const rerenderMounts = () => { for (const a of game.actors?.contents || []) if (isMount(a) && a.sheet?.rendered) a.sheet.render(true) }
+const setTrackable = () => { try { CONFIG.Actor.trackableAttributes ??= {}; CONFIG.Actor.trackableAttributes[MOUNT_TYPE] ??= foundry.utils.deepClone(CONFIG.Actor.trackableAttributes.vehicle || { bar: ["attributes.hp"], value: [] }) } catch { /* older core */ } }
+
+/** Registers the type's model + sheet (init) — exported so a preview can re-run it on a live client. */
+export function registerMountType() {
+  const Model = defineModel()
+  if (!Model) return false
+  CONFIG.Actor.dataModels[MOUNT_TYPE] = Model
+  try { CONFIG.Actor.typeIcons ??= {}; CONFIG.Actor.typeIcons[MOUNT_TYPE] = "fa-solid fa-horse" } catch { /* older core */ }
+  try { if (CONFIG.DND5E?.defaultArtwork?.Actor) CONFIG.DND5E.defaultArtwork.Actor[MOUNT_TYPE] = DEFAULT_IMG } catch { /* not dnd5e */ }
+  setTrackable()
+  MountSheetClass = defineSheet()
+  if (MountSheetClass) foundry.applications.apps.DocumentSheetConfig.registerSheet(Actor, MOD, MountSheetClass, { types: [MOUNT_TYPE], makeDefault: true, label: "Mount / Vehicle" })
+  return true
+}
+
+export function installMounts() {
+  Hooks.once("init", () => {
+    // the GM side of a move (a player who doesn't own both actors asks the active GM; core User queries, V13+)
+    if (CONFIG.queries) CONFIG.queries[QUERY] = async (data, ctx) => {
+      if (!amActiveGM()) throw new Error("not the active GM")
+      const user = ctx?.user
+      if (!user) throw new Error("unknown user")
+      return applyMove(data, user)
+    }
+    game.settings.register(MOD, "mountAH", {
+      name: "Mount / Vehicle: Tack & Bags tab", hint: "Show the Anti-Hammer tack and bags on Mount / Vehicle sheets. Off = dnd5e's Cargo tab only.",
+      scope: "world", config: true, type: Boolean, default: true, onChange: rerenderMounts,
+    })
+    registerMountType()
+  })
+  Hooks.once("setup", setTrackable)   // dnd5e fills trackableAttributes after init on some versions
+  Hooks.once("ready", () => {
+    setTrackable()
+    document.addEventListener("drop", (e) => { lastDropShift = !!e.shiftKey }, true)
+  })
+
+  // a thing dragged OFF a mount onto another sheet MOVES (dnd5e would copy it)
+  Hooks.on("dropActorSheetData", (actor, sheet, data) => {
+    if (!actor || isMount(actor) || data?.type !== "Item" || !data.uuid) return
+    let item = null; try { item = fromUuidSync(data.uuid) } catch { item = null }
+    if (!item?.parent || !isMount(item.parent) || item.parent.uuid === actor.uuid) return
+    moveWithPrompt(item, actor, { shift: lastDropShift })
+    return false
+  })
+
+  for (const h of ["renderActorSheetV2", "renderActorSheet"]) Hooks.on(h, (app, html) => { try { injectCharacter(app, html) } catch (e) { console.warn("[pendant-bridge] mount tile failed", e) } })
+
+  // dnd5e's item menu on a character: "Store on <mount>" / "Put on <mount> · <slot>"
+  Hooks.on("dnd5e.getItemContextOptions", (item, menuItems) => {
+    const actor = item?.parent
+    if (!actor || isMount(actor) || !physical(item) || !Array.isArray(menuItems)) return
+    for (const m of mountsOf(actor)) {
+      const t = tackOf(item)
+      if (t && isAnimal(m.system.kind)) for (const s of t.fits) menuItems.push({ label: "Put on " + m.name + " · " + SLOTS[s][0], icon: "fa-solid fa-horse", group: "pendant-mount", onClick: () => moveItem(item, m, qtyOf(item), { slot: s }) })
+      else menuItems.push({ label: "Store on " + m.name, icon: "fa-solid fa-horse", group: "pendant-mount", onClick: () => moveWithPrompt(item, m) })
+    }
+  })
+
+  // Actors list right-click (core hook: getActorContextOptions)
+  Hooks.on("getActorContextOptions", (app, menuItems) => {
+    if (!Array.isArray(menuItems)) return
+    const get = (li) => game.actors.get(li.closest("[data-entry-id]")?.dataset.entryId)
+    menuItems.push({ label: "Make it a Mount", icon: "fa-solid fa-horse",
+      visible: (li) => { const a = get(li); return !!game.user.isGM && !!a && (a.type === "npc" || a.type === "vehicle") },
+      onClick: (e, li) => { const a = get(li); if (a) makeMount(a) } })
+    menuItems.push({ label: "Copy as a dnd5e vehicle", icon: "fa-solid fa-cart-flatbed",
+      visible: (li) => { const a = get(li); return !!game.user.isGM && isMount(a) },
+      onClick: (e, li) => { const a = get(li); if (a) copyAsVehicle(a) } })
+  })
+
+  // a brand-new mount takes its kind's stats (dnd5e's own stat block for animals) — on the creating client
+  Hooks.on("createActor", (a, options, userId) => {
+    if (!isMount(a)) return
+    if (userId === game.user.id && a.getFlag(MOD, "fresh")) applyKind(a, a.system.kind, { stats: true }).then(() => a.unsetFlag(MOD, "fresh"))
+    rerenderOwners(a)
+  })
+  Hooks.on("updateActor", (a, changes) => {
+    if (isMount(a)) { rerenderOwners(a); return }
+    if (changes?.ownership) for (const m of game.actors?.contents || []) if (isMount(m) && m.sheet?.rendered) m.sheet.render(false)
+  })
+  Hooks.on("deleteActor", (a) => { if (isMount(a)) rerenderOwners(a) })
+  for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, (it) => { const a = it?.parent; if (isMount(a)) rerenderOwners(a) })
+}
+
+export { MountSheetClass, SIZES, isAnimal }

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Signika:wght@400;600&family=Roboto+Slab:wght@500;700&display=swap">
 <link rel="stylesheet" href="../../styles/pendant-bridge.css">
+<link rel="stylesheet" href="../../styles/mount.css">
 <style>
 /* Dev harness (not loaded by Foundry): the REAL scripts/main.js — the real Anti-Hammer Space
    panel — injected into a stand-in dnd5e actor sheet. Actor/item writes are kept in memory and
@@ -169,11 +170,13 @@ class Sheet {
       <header class="window-header"><i class="fa-solid fa-user"></i><span class="t">${a.name} <span style="opacity:.55;font-family:Signika;font-size:12px">· ${this.look === "new" ? "NEW look" : "classic"}</span></span><i class="fa-solid fa-xmark"></i></header>
       <div class="window-content">
         <div class="sheet-head"><div class="pic"></div><div><h2>${a.name}</h2><div class="sub">${a.system.details?.race || ""} · STR ${a.system.abilities?.str?.value ?? "?"}</div></div></div>
-        <nav class="tabs"><a>Details</a><a class="active">Inventory</a><a>Features</a><a>Spells</a><a>Effects</a><a>Biography</a></nav>
+        <nav class="tabs">${a.type === "pendant-bridge.mount" ? '<a>Cargo</a><a class="active">Tack &amp; Bags</a><a>Effects</a><a>Description</a>' : '<a>Details</a><a class="active">Inventory</a><a>Features</a><a>Spells</a><a>Effects</a><a>Biography</a>'}</nav>
         <div class="tab active" data-tab="inventory">
           <div class="native-list"><h4>dnd5e inventory (the system's own list)</h4><ol class="item-list">${items.map(i => `<li class="item" data-item-id="${i.id}" data-entry-id="${i.id}"><div class="item-row"><div class="item-name item-action"><div class="name name-stacked"><span class="title">${i.name}${(i.system.quantity || 1) > 1 ? " ×" + i.system.quantity : ""}</span><span class="subtitle">${i.type}</span></div></div><div class="item-detail item-weight">${i.system.weight?.value ?? 0} lb</div></div></li>`).join("")}</ol></div>
         </div>
+        ${a.type === "pendant-bridge.mount" ? '<section class="tab active pb-mount-tack" data-tab="tack"></section>' : ""}
       </div>`
+    if (a.type === "pendant-bridge.mount") { el.classList.add("pb-mount"); el.querySelector('.tab[data-tab="inventory"]').style.display = "none" }
     this.rendered = true; AHSTATS.sheetRenders++
     Hooks.callAll("renderActorSheetV2", this, el)
     return this
@@ -268,6 +271,21 @@ const CAST = {
     it("Ink Pen", "loot", { weight: { value: 0 } }),
     it("Scroll Case", "container", { weight: { value: 1 } }),
     it("Spell Scroll: Shield", "consumable", { weight: { value: 0 }, type: { value: "scroll" } }),
+  ] },
+  // ?who=bessie — a Mount / Vehicle (pendant-bridge.mount): tack on its spots → bags Anti-Hammer packs into
+  bessie: { _id: "bessie000000001", name: "Bessie", type: "pendant-bridge.mount", system: { kind: "ridingHorse", abilities: { str: { value: 16 } }, traits: { size: "lg" } }, items: [
+    it("Saddle, Riding", "equipment", { weight: { value: 25 } }, { flags: { "pendant-bridge": { mountSlot: "back" } } }),
+    it("Bit and Bridle", "equipment", { weight: { value: 1 } }, { flags: { "pendant-bridge": { mountSlot: "head" } } }),
+    it("Saddlebags", "container", { weight: { value: 8 } }, { flags: { "pendant-bridge": { mountSlot: "flanks" } } }),
+    it("Rations (1 day)", "consumable", { quantity: 10, weight: { value: 2 }, type: { value: "food" } }),
+    it("Rope, Hempen (50 feet)", "consumable", { weight: { value: 10 } }),
+    it("Tent, two-person", "loot", { weight: { value: 20 } }),
+    it("Spear", "weapon", { weight: { value: 3 }, type: { value: "simpleM" } }),
+    it("Waterskin", "consumable", { weight: { value: 5 } }),
+    it("Bedroll Straps", "equipment", { weight: { value: 1 } }),
+  ] },
+  wagon: { _id: "wagon0000000001", name: "Supply Wagon", type: "pendant-bridge.mount", system: { kind: "wagon", traits: { size: "lg" } }, items: [
+    it("Barrel", "container", { weight: { value: 70 } }), it("Iron Pot", "loot", { weight: { value: 10 } }), it("Rations (1 day)", "consumable", { quantity: 30, weight: { value: 2 }, type: { value: "food" } }),
   ] },
 }
 const fresh = () => { game.actors.clear(); for (const d of Object.values(CAST)) { const a = new Actor(structuredClone(d)); game.actors.set(a.id, a) } }
