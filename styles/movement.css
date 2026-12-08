@@ -108,3 +108,9 @@ body.pb-move-dragging, body.pb-move-dragging * { cursor: grabbing !important; }
 .pb-movecard .pb-move-drawbtn { flex: 0 0 auto; width: auto; height: 26px; padding: 0 8px; font-size: var(--font-size-12, 12px); line-height: 1; }
 .pb-movecard .pb-move-hand { display: inline-flex; align-items: center; gap: 4px; }
 .pb-movecard .pb-move-hand input, .pb-movecard input[name=hourOther] { flex: 0 0 56px; width: 56px; }
+
+/* today's date under the search · scenes offered when this one isn't linked · whose date a card reads */
+.pb-move .pb-move-when { margin: 0; padding: 4px 12px 6px; font-size: var(--font-size-11, 11px); color: var(--pb-mv-mute); }
+.pb-move .pb-move-scene { display: flex; align-items: center; gap: 10px; padding: 5px 12px; cursor: pointer; }
+.pb-move .pb-move-scene:hover { background: var(--pb-mv-well); }
+.pb-movecard .pb-move-cardnow { margin: -2px 0 8px; font-size: var(--font-size-12, 12px); color: var(--color-text-secondary); }

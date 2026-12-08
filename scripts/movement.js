@@ -146,8 +146,21 @@ function rowHtml(r) {
     ${r.hidden ? `<i class="fa-solid fa-eye-slash pb-move-hid" data-tooltip="Players don’t see them"></i>` : ""}
   </li>`
 }
+/** Other scenes that already hold RealmScreen's people (so an unlinked scene isn't a dead end). */
+function peopleScenes() {
+  const out = []
+  for (const sc of game.scenes ?? []) {
+    if (sc.id === sceneId()) continue
+    const n = sc.tokens?.filter?.(t => partyKey(t))?.length || 0
+    if (n) out.push({ id: sc.id, name: sc.name, n })
+  }
+  return out.sort((a, b) => b.n - a.n).slice(0, 8)
+}
 function listHtml() {
-  if (S.error) return `<p class="pb-move-empty">${esc(S.error)}</p>`
+  if (S.error) {
+    const there = /linked/.test(S.error) ? peopleScenes() : []
+    return `<p class="pb-move-empty">${esc(S.error)}</p>${there.length ? `<h4>Scenes with RealmScreen people</h4><ol class="pb-move-list">${there.map(sc => `<li class="pb-move-scene" data-mv="scene" data-scene="${esc(sc.id)}"><span class="pb-move-thumb pb-move-none"><i class="fa-solid fa-map"></i></span><span class="pb-move-txt"><b>${esc(sc.name)}</b><small>${sc.n} on it · click to open</small></span></li>`).join("")}</ol>` : ""}`
+  }
   if (!S.rows) return `<p class="pb-move-empty">${S.loading ? `<i class="fa-solid fa-spinner fa-spin"></i> Asking RealmScreen…` : ""}</p>`
   const { on, off, more } = shownRows(S.rows, S.query)
   if (!on.length && !off.length) return `<p class="pb-move-empty">No one matches.</p>`
@@ -157,7 +170,7 @@ function listHtml() {
     ${more ? `<p class="pb-move-empty">Search to find the other ${more}.</p>` : ""}`
 }
 function viewHtml() {
-  if (!S.view && !S.viewBusy) return ""
+  if (!S.view && !S.viewBusy) return S.when && !S.error ? `<p class="pb-move-when"><i class="fa-regular fa-clock"></i> ${esc(S.when)}</p>` : ""
   return `<div class="pb-move-view"><i class="fa-solid fa-clock-rotate-left"></i>
     <span>${S.viewBusy && !S.view ? "Asking RealmScreen…" : `Looking at <b>${esc(S.view.label || "that day")}</b><small>only you see this · nothing has moved</small>`}</span>
     <button type="button" data-mv="today" data-tooltip="Back to now"><i class="fa-solid fa-xmark"></i></button></div>`
@@ -188,11 +201,6 @@ function build() {
   const input = bar.querySelector("input[name=pbMoveSearch]")
   input.addEventListener("input", () => { S.query = input.value; paintList() })
   bar.addEventListener("click", onBarClick)
-  bar.addEventListener("dblclick", (ev) => {
-    const li = ev.target.closest?.(".pb-move-row")
-    const r = li && rowOf(li.dataset.key)
-    if (r) openCard(r)
-  })
   bar.addEventListener("pointerdown", onRowDown)
   for (const type of ["wheel", "contextmenu"]) bar.addEventListener(type, (ev) => ev.stopPropagation())
 }
@@ -204,6 +212,7 @@ function onBarClick(ev) {
   if (mv === "back") return setMovement(false)
   if (mv === "cal") { S.calOpen = !S.calOpen; b.classList.toggle("active", S.calOpen); b.setAttribute("aria-expanded", String(S.calOpen)); return paintCal() }
   if (mv === "today") return lookAt(null)
+  if (mv === "scene") { game.scenes?.get?.(b.dataset.scene)?.view?.(); return }
   if (mv === "month") { stepMonth(Number(b.dataset.step) || 0); return }
   if (mv === "nowmonth") { S.mi = null; return paintCal() }
   if (mv === "day") return lookAt(Number(b.dataset.k))
@@ -238,10 +247,13 @@ function onUp(ev) {
   const p = press
   press = null
   if (!p.drag) {
-    // (a double-click is two clicks: the second must not un-pick them)
-    const again = lastClick.key === p.key && Date.now() - lastClick.at < 400
-    lastClick = { key: p.key, at: Date.now() }
-    if (ev.target.closest?.(".pb-move-row")?.dataset.key === p.key) pick(p.key, again)
+    // A double-click is counted here, not by the browser: the first click redraws the list, so the browser
+    // sees the second land on a new element and never fires dblclick. The second must not un-pick them.
+    if (ev.target.closest?.(".pb-move-row")?.dataset.key !== p.key) return
+    const again = lastClick.key === p.key && Date.now() - lastClick.at < 500
+    lastClick = again ? { key: null, at: 0 } : { key: p.key, at: Date.now() }
+    pick(p.key, again)
+    if (again) { const r = rowOf(p.key); if (r) openCard(r) }
     return
   }
   ghost?.remove(); ghost = null
@@ -522,6 +534,7 @@ function cardClass() {
       return `
         <p class="pb-trip-head"><strong>${esc(arr(c.who).join(" & "))}</strong></p>
         <p class="pb-move-status">${esc(c.status || "")}${c.next ? ` <span>${esc(c.next)}</span>` : ""}</p>
+        ${c.now ? `<p class="pb-move-cardnow"><i class="fa-regular fa-clock"></i> ${c.campaign ? `${esc(c.campaign)} is at ` : ""}${esc(c.now)}</p>` : ""}
         ${arr(c.lines).length ? `<h4 class="pb-move-h">What comes next</h4><ol class="pb-move-lines">${c.lines.map(l => `<li><small>${esc(l.when)}</small><span>${esc(l.text)}</span></li>`).join("")}</ol>` : `<p class="hint">Nothing planned after this.</p>`}
         <p class="hint">${c.onMap ? "To send them somewhere: drag them (from the list, or their token) to where they should go — or draw the route." : "Drag them from the list onto the map to place them."}</p>
         <footer class="form-footer">
