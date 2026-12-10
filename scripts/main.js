@@ -54,6 +54,7 @@ import {} from "./character-bar.js"   // a "Character" macro type: running it sw
 import {} from "./item-panel.js"     // Item panel window: Compendium tab + sheet Inventory tab buttons
 import { setItemCaptureSender } from "./item-capture.js"   // items handed out during a live game → RealmScreen (item.handout)
 import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver / gold)
+import { bagSpec, bagCap, libraryDefOf, carryOverride, spacesOverride, hexLabel, itemForm, formShape, lengthAllows, typeTag, storageFor, takesLabel, fitReason } from "./ah-carry-model.js"   // Anti-Hammer: what kind of bag a container is + carry settings from the RealmScreen library item
 import { importCoreItems } from "./realm-items.js"   // RealmScreen items: green d20 mark on linked items + importing dnd5e's mundane items
 import { setMarketSender, marketsSet, openMarket, closeMarket } from "./market.js"   // RealmScreen local markets: pop-up shop, Buy/Sell in Albuna coins, money readout
 import {} from "./ration-guard.js"   // a D&D Beyond re-import never changes rations
@@ -102,6 +103,7 @@ const AH = {
     roundEachItem: true,     // ceil each item up to a whole slot
     ignoreTypes: ["feat", "spell", "class", "subclass", "background", "race", "feature", "facility", "trait"],
     sizeSpaces: { tiny: 0.5, sm: 1, med: 1, lg: 2, huge: 4, grg: 8 },  // by dnd5e item size code (size mode)
+    formSizes: true,         // long things have a least size (a sword is 2, a greatsword 3) and lie in a straight line
     bundleSize: 20,          // stackable items bundle every N (0 = off); per-item override available
     // Strength scales the bag: extra spaces = strPer × (str basis), added to bagCapacity.
     strCapacity: false,      // off until the DM turns it on in the app
@@ -148,7 +150,7 @@ const AH = {
   },
   /** Per-item override flag (number) or null. */
   itemOverride(it) {
-    try { const v = it.getFlag(MOD, "spaces"); return (v == null || v === "") ? null : Number(v) } catch { return null }
+    try { return spacesOverride(it, ahLibDef(it)) } catch { return null }
   },
   /** Spaces a single item costs. `override` (when not null) wins over the computed value. */
   itemSpaces(it, cfg, override) {
@@ -162,6 +164,7 @@ const AH = {
     if (cfg.costMode === "count") s = 1
     else if (cfg.costMode === "size") { const code = it?.system?.size || "med"; s = (cfg.sizeSpaces[code] ?? 1) * qty }
     else { const per = cfg.weightPerSpace > 0 ? cfg.weightPerSpace : 1; s = (this.itemWeight(it) * qty) / per }
+    if (cfg.costMode !== "count" && cfg.formSizes !== false) s = Math.max(s, ahFormOf(it).min * qty)
     if (cfg.roundEachItem) s = Math.ceil(s)
     s = Math.max(Number(cfg.minPerItem) || 0, s)
     return Math.round(s * 100) / 100
@@ -186,7 +189,7 @@ const AH = {
       const spaces = this.itemSpaces(it, cfg, effOv)
       used += spaces
       let m = null; try { m = ahMeta(it) } catch {}
-      const meta = m ? { size: m.size, weight: m.weight, length: m.length, carryType: m.carryType, equipSlots: m.equipSlots, storageTypes: m.storageTypes, coversSlots: m.coversSlots, integratedEquipment: m.integratedEquipment, packedCost: m.packedCost, equippedCost: m.equippedCost, needsBackPoint: m.needsBackPoint, twoHanded: m.twoHanded, longItem: m.longItem, baggable: m.baggable, ignoreSlot: m.ignoreSlot, override: m.override } : null
+      const meta = m ? { size: m.size, weight: m.weight, length: m.length, carryType: m.carryType, equipSlots: m.equipSlots, storageTypes: m.storageTypes, coversSlots: m.coversSlots, integratedEquipment: m.integratedEquipment, packedCost: m.packedCost, equippedCost: m.equippedCost, needsBackPoint: m.needsBackPoint, twoHanded: m.twoHanded, longItem: m.longItem, baggable: m.baggable, ignoreSlot: m.ignoreSlot, override: m.override, fromLibrary: m.fromLibrary, bag: m.bag ? { cap: m.bag.cap, class: m.bag.class, types: m.bag.types, takes: m.bag.takes } : null } : null
       let bi = { active: false, count: 1, size: 0 }; try { bi = ahBundleInfo(it, cfg) } catch {}
       let shape = null; try { shape = bi.active ? ahBundleShape(it) : ahEffectiveShape(it, Math.max(1, Math.ceil(spaces))) } catch {}
       items.push({ id: it.id, name: it.name, type: it.type, img: resolveImg(it.img), color: ahColorFor(it.id), weight: this.itemWeight(it), qty: this.itemQty(it), uses: ahReadUses(it), spaces, override: flagOv, ruleKey: ahItemRuleKey(it), tag: ahItemTypeTag(it), hasRule: !!rule, shape, bundleSize: bi.size || 0, bundleCount: bi.count || 1, meta })
@@ -206,8 +209,7 @@ const AH = {
     let bag = null, bins = null, notPacked = null; const storage = []
     try {
       const c = ahHeadlessCtx(actor), eq = new Set(ahEquippedIds(c)), byItem = Object.fromEntries(items.map(i => [i.id, i]))
-      const nCont = [...eq].filter(id => c.metaById[id] && c.metaById[id].carryType === "Container").length
-      const base = (nCont > 0 ? capacity * nCont : 0) + ahGearStorage(actor)
+      const base = ahContCapTotal(Object.assign({}, c, { capEach: capacity })) + ahGearStorage(actor)
       const bagCap = base > 0 ? base + ahStrBonus(actor, cfg) : 0
       const sbins = ahStorageBins({ actor }), sbIds = new Set(sbins.map(b => b.binId))
       const sep = actor.getFlag(MOD, "ahPlaceSep") || {}, inBin = {}
@@ -224,7 +226,7 @@ const AH = {
         const bc = Object.assign({}, c, { byId: Object.fromEntries(items.map(i => [i.id, { name: i.name, color: i.color }])), capEach: capacity, cfg })
         const bagBins = bagCap > 0 ? ahSepBins(bc) : [], bagIds = new Set(bagBins.map(b => b.binId)), inBag = {}
         for (const uid of Object.keys(sep)) { const b = ahSepBinOf(sep[uid]); if (bagIds.has(b) && byItem[uid.split("#")[0]]) (inBag[b] = inBag[b] || []).push(uid) }
-        bins = bagBins.map(b => ({ id: b.binId, label: b.label, kind: b.kind, cap: b.cap, types: b.types || null, where: ahV2BinWhere(bc, b),
+        bins = bagBins.map(b => ({ id: b.binId, label: b.label, kind: b.kind, cap: b.cap, types: b.types || null, takes: ahBinTakes(b), where: ahV2BinWhere(bc, b),
           used: Math.round((inBag[b.binId] || []).reduce((n, u) => n + unitSp(u), 0) * 100) / 100, itemIds: [...new Set((inBag[b.binId] || []).map(u => u.split("#")[0]))] }))
         const placedIds = new Set(Object.keys(sep).filter(u => { const b = ahSepBinOf(sep[u]); return bagIds.has(b) || sbIds.has(b) }).map(u => u.split("#")[0]))
         notPacked = items.filter(it => !eq.has(it.id) && !placedIds.has(it.id)).map(it => it.id)
@@ -3724,6 +3726,14 @@ async function handleCommand(msg) {
       }
       return bridge.reply(msg.reqId, { type: "scene.levelSet", sceneId: scene.id, id, levels: sceneLevels(scene) })
     }
+    // scene.refs: journals (with pages) and playlists (with sounds) for RealmScreen's Scene settings › Miscellaneous.
+    case "scene.refs": {
+      if (!game.user?.isGM) throw new Error("Only the GM can see that")
+      const byName = (a, b) => String(a.name).localeCompare(String(b.name))
+      const journals = game.journal.map(j => ({ id: j.id, name: j.name, pages: j.pages.map(p => ({ id: p.id, name: p.name, sort: p.sort ?? 0 })).sort((a, b) => a.sort - b.sort) })).sort(byName)
+      const playlists = game.playlists.map(p => ({ id: p.id, name: p.name, sounds: p.sounds.map(s => ({ id: s.id, name: s.name })).sort(byName) })).sort(byName)
+      return bridge.reply(msg.reqId, { type: "scene.refs", journals, playlists })
+    }
     // image.show: { src, title } — a picture shown to every player (Foundry's Show Players).
     case "image.show": {
       if (!game.user?.isGM) throw new Error("Only the GM can show pictures")
@@ -4948,17 +4958,20 @@ function ahCellsFor(item, anchor, rot) {
 
 // board geometry — 4 rows tall, ceil(capacity/4) columns; the valid cells are the
 // first `capacity` cells filled column-by-column (so the last column may be short).
-function ahGeom(capacity) {
-  const S = 22, HW = Math.sqrt(3) * S, ROWS = 4
-  const COLS = Math.max(1, Math.ceil((capacity || 0) / 4))
+/** How tall a worn bag's grid is: a small bag is drawn compact (a pouch = two hexes side by side, a quiver or
+ *  scroll case a block two tall) instead of a thin 4-tall strip; anything over 6 spaces keeps the 4-tall comb. */
+function ahBagRows(cap) { return cap <= 2 ? 1 : cap <= 6 ? 2 : 4 }
+function ahGeom(capacity, rows) {
+  const S = 22, HW = Math.sqrt(3) * S, ROWS = rows || 4
+  const COLS = Math.max(1, Math.ceil((capacity || 0) / ROWS))
   const originX = HW / 2 + 3, originY = S + 3
-  const width = originX + HW * (COLS - 1 + 0.5) + HW / 2 + 4
+  const width = originX + HW * (COLS - 1 + (ROWS > 1 ? 0.5 : 0)) + HW / 2 + 4
   const height = originY + 1.5 * S * (ROWS - 1) + S + 4
   return { S, HW, ROWS, COLS, originX, originY, width, height }
 }
-function ahValidCells(capacity) {
-  const list = [], set = new Set()
-  for (let i = 0; i < capacity; i++) { const col = Math.floor(i / 4), row = i % 4; list.push({ col, row }); set.add(col + "," + row) }
+function ahValidCells(capacity, rows) {
+  const list = [], set = new Set(), R = rows || 4
+  for (let i = 0; i < capacity; i++) { const col = Math.floor(i / R), row = i % R; list.push({ col, row }); set.add(col + "," + row) }
   return { list, set }
 }
 function ahCenter(g, col, row) { return { x: g.originX + g.HW * (col + 0.5 * (row & 1)), y: g.originY + 1.5 * g.S * row } }
@@ -4999,38 +5012,23 @@ function ahCanBag(ctx, id) { const u = ctx.unitById && ctx.unitById[id]; const m
 //   class ∈ item.storageTypes (or, for a class-less mount/world/custom bin, the legacy `baggable`),
 //   AND the length class allows that container class, AND the legacy type-narrowing (bandolier=potions,
 //   quiver=ammo …) still passes. Used by EVERY bin/container check so merged & separate agree.
-function ahFitsCont(ctx, realId, c) {
-  const m = ctx.metaById && ctx.metaById[realId]
-  if (c && c.class) {
-    if (!m || (m.storageTypes || []).indexOf(c.class) < 0) return false
-    if (!lengthAllows(m && m.length, c.class)) return false
-  } else if (m && (m.carryType === "Container" || m.carryType === "Armor" || m.carryType === "Clothing")) return false
-  // ^ a class-less bin (custom DM gear with no class) stays legacy-permissive: it excludes only worn-ONLY
-  //   items, so bulky/long cargo (a 10-ft pole, a ladder) still goes in it — a wagon mustn't refuse a pole.
-  if (c && c.types && c.types.indexOf(ahTagFor(ctx, realId)) < 0) return false
-  return true
+function ahFitsCont(ctx, realId, c) { return !ahFitWhy(ctx, realId, c) }
+/** Why it can't go in ("" = it can): the words shown while dragging and in the menus (ah-carry-model.js fitReason). */
+function ahFitWhy(ctx, realId, c) {
+  const u = ctx.unitById && (ctx.unitById[realId] || ctx.unitById[realId + "#0"])
+  return fitReason(ctx.metaById && ctx.metaById[realId], (c && c.types) ? ahTagFor(ctx, realId) : "general", u ? (Number(u.spaces) || 1) : 1, c || {})
 }
 // ── bagMode: container type-restriction enforcement (merged vs separate) ─────
 /** Coarse type tag a dnd5e item maps to (referenced by a container's accepted `types`). */
 function ahItemTypeTag(item) {
-  try {
-    const t = String((item && item.type) || "").toLowerCase()
-    if (t === "tool") return "tool"
-    if (t === "consumable") {
-      const st = String((((item.system || {}).type) || {}).value || "").toLowerCase()
-      if (st === "potion") return "potion"
-      if (st === "scroll") return "scroll"
-      if (st === "ammo" || st === "ammunition") return "ammo"
-    }
-  } catch {}
-  return "general"
+  try { return typeTag({ type: item && item.type, sub: (((item.system || {}).type) || {}).value, name: item && item.name }) } catch { return "general" }
 }
 /** Equipped storage as { cap, types } — add-on gear (catalog) + container ITEMS (accept anything). */
 function ahBagContainers(ctx) {
   const out = [], cat = ahGearCatalog()
   for (const g of ahGearList(ctx.actor)) { const c = cat[g.kind]; const cap = Number(c && c.storage) || 0; if (cap > 0) out.push({ cap, types: (c && c.types) || null, class: (c && c.class) || null }) }
   const capEach = Number(ctx.capEach) || 0
-  if (capEach > 0) for (const id of ahEquippedIds(ctx)) { const m = ctx.metaById[id]; if (m && m.carryType === "Container") out.push({ cap: capEach, types: null, class: "Pack" }) }
+  if (capEach > 0) for (const id of ahContIds(ctx)) { const sp = ahContSpec(ctx, id); if (sp.cap > 0) out.push({ cap: sp.cap, types: sp.types, class: sp.class }) }
   // Strength bonus = extra general capacity (matches the grid's baseBag + ahStrBonus), so the
   // separate-mode greedy total never disagrees with the number of hexes drawn.
   if (out.length) { const sb = ahStrBonus(ctx.actor, ctx.cfg || AH.cfg()); if (sb > 0) out.push({ cap: sb, types: null, class: "Pack" }) }
@@ -5143,7 +5141,7 @@ function ahRenderBoard(ctx) {
       const ce = ctx.binCapEls && ctx.binCapEls[bin.binId]
       if (ce) { let used = 0; ctx.placed.forEach((p, uid) => { if (p.bin === bin.binId && !p.of) { const u = ctx.unitById[uid]; if (u) used += (Number(u.spaces) || 0) } }); ce.textContent = ahFmt(used) + " / " + ahFmt(bin.cap); if (ctx.v2) { const full = used >= bin.cap && bin.cap > 0; ce.classList.toggle("ah2-full", full); ce.title = full ? "Packed full" : (ahFmt(Math.max(0, bin.cap - used)) + " spaces free") } }
       const card = ctx.binCards && ctx.binCards[bin.binId]
-      if (card) { const active = !!(ctx.held && ctx.hoverBin === bin.binId), ok = active && !!ahSepDropTarget(ctx, bin, ctx.held.id, ctx.held.rot, ctx.hoverCell); card.classList.toggle("drop-ok", active && ok); card.classList.toggle("drop-no", active && !ok) }
+      if (card) { const active = !!(ctx.held && ctx.hoverBin === bin.binId), ok = active && !!ahSepDropTarget(ctx, bin, ctx.held.id, ctx.held.rot, ctx.hoverCell); card.classList.toggle("drop-ok", active && ok); card.classList.toggle("drop-no", active && !ok); const hint = !!(ctx.held && ctx.canBins); card.classList.toggle("can", hint && ctx.canBins.has(bin.binId)); card.classList.toggle("cant", hint && !ctx.canBins.has(bin.binId)) }
       const bl = ctx.binLegendEls && ctx.binLegendEls[bin.binId]; if (bl) bl.innerHTML = ahLegendHTML(ctx, bin.binId)
     }
     if (ctx.legendEl) ctx.legendEl.innerHTML = ahLegendHTML(ctx)
@@ -5372,19 +5370,29 @@ function ahUnplaceItem(ctx, uid) { if (!ctx.placed.has(uid)) return; if (ctx.sep
 
 /** The actor's storage as identified bins (stable id + label + colour + own geometry). Same set
  *  and caps as ahBagContainers, so Σ bin.cap === bagCapacity. */
+/** The worn container ITEMS (each one is a bag), and what kind of bag each is (ah-carry-model.js):
+ *  a pouch is small, a quiver takes arrows and bolts; anything else is a full pack of the world's size. */
+function ahContIds(ctx) { return ahEquippedIds(ctx).filter(id => ctx.metaById[id] && ctx.metaById[id].carryType === "Container") }
+function ahContSpec(ctx, id) {
+  const m = ctx.metaById[id] || {}, b = m.bag || { cap: null, class: "Pack", types: null, takes: "" }
+  return { cap: bagCap(b, ctx.capEach), class: b.class || "Pack", types: b.types || null, takes: b.takes || "" }
+}
+function ahContCapTotal(ctx) { let n = 0; for (const id of ahContIds(ctx)) n += ahContSpec(ctx, id).cap; return n }
+/** The RealmScreen library item an actor's item came from (null for world items / unknown). */
+function ahLibDef(item) { return libraryDefOf(item, (id) => game.items?.get(id)) }
 function ahSepBins(ctx) {
   const bins = [], cat = ahGearCatalog()
   const capEach = Number(ctx.capEach) || 0
-  if (capEach > 0) for (const id of ahEquippedIds(ctx)) {
-    const m = ctx.metaById[id]
-    if (m && m.carryType === "Container") { const it = ctx.byId[id]; bins.push({ binId: "it:" + id, label: it ? it.name : "Container", kind: "container", cap: capEach, types: null, class: "Pack", zone: "bag", color: it ? it.color : "#7f8395" }) }
+  if (capEach > 0) for (const id of ahContIds(ctx)) {
+    const it = ctx.byId[id], sp = ahContSpec(ctx, id)
+    if (sp.cap > 0) bins.push({ binId: "it:" + id, label: it ? it.name : "Container", kind: "container", cap: sp.cap, types: sp.types, class: sp.class, takes: sp.takes, zone: "bag", color: it ? it.color : "#7f8395" })
   }
   for (const g of ahGearList(ctx.actor)) {
     const c = cat[g.kind]; const cap = Number(c && c.storage) || 0
     if (cap > 0) bins.push({ binId: "gr:" + g.id, label: c.name, kind: "gear", cap, types: (c && c.types) || null, class: (c && c.class) || null, zone: "bag", color: ahColorFor("gear:" + g.id) })
   }
   if (bins.length) { const sb = ahStrBonus(ctx.actor, ctx.cfg || AH.cfg()); if (sb > 0) bins.push({ binId: "str", label: "Raw strength", kind: "str", cap: sb, types: null, class: "Pack", zone: "bag", color: "#8a6db0" }) }
-  for (const b of bins) { b.geom = ahGeom(b.cap); const vc = ahValidCells(b.cap); b.validList = vc.list; b.validSet = vc.set }
+  for (const b of bins) { const R = ahBagRows(b.cap); b.small = R < 4; b.geom = ahGeom(b.cap, R); const vc = ahValidCells(b.cap, R); b.validList = vc.list; b.validSet = vc.set }
   return bins
 }
 /** A Mount's bags (tack that is ON, or a cart's built-in bed) as bins — the same drag / pack / Tidy as a person's
@@ -5395,7 +5403,7 @@ function ahMountBins(ctx) {
   return mountBags(ctx.actor).map(b => {
     const key = String(b.id).split(":").pop(), itemId = String(b.id).indexOf(":") > 0 ? String(b.id).split(":")[0] : null
     const bin = { binId: "tk:" + b.id, label: b.label, kind: "tack", itemId, where: b.where || "", cap: Number(b.cap) || 0, types: null, class: b.longOnly ? "Rack" : (AH_TACK_CLASS[key] || "Vehicle"), zone: "bag", color: ahColorFor("tk:" + b.id) }
-    bin.geom = ahGeom(bin.cap); const vc = ahValidCells(bin.cap); bin.validList = vc.list; bin.validSet = vc.set
+    const R = ahBagRows(bin.cap); bin.small = R < 4; bin.geom = ahGeom(bin.cap, R); const vc = ahValidCells(bin.cap, R); bin.validList = vc.list; bin.validSet = vc.set
     return bin
   })
 }
@@ -5422,7 +5430,7 @@ function ahStorageBins(ctx) {
       }
     }
   }
-  for (const b of bins) { b.geom = ahGeom(b.cap); const vc = ahValidCells(b.cap); b.validList = vc.list; b.validSet = vc.set }
+  for (const b of bins) { const R = ahBagRows(b.cap); b.small = R < 4; b.geom = ahGeom(b.cap, R); const vc = ahValidCells(b.cap, R); b.validList = vc.list; b.validSet = vc.set }
   return bins
 }
 /** First-fit-decreasing pack `units` into one bin's grid. Returns Map(uid → {col,row,rot}) of the
@@ -5641,6 +5649,8 @@ function ahSavePlaceSep(actor, obj) { ahSaveFlagObj(actor, "ahPlaceSep", obj) }
 function ahPersistPlace(ctx) { if (ctx.separate) ahSavePlaceSep(ctx.actor, ahSepAssignObj(ctx)); else ahSavePlace(ctx.actor, ahPlaceObj(ctx)) }
 /** Tidy (separate): greedily assign every baggable unit to a fitting bin — specific-type bins
  *  first, emptier bins first. Returns a fresh {uid: binId} map (replaces the whole assignment). */
+/** How particular a bag is: one that only takes some kinds (quiver) < a small one (pouch, purse) < a pack. */
+function ahBinRank(b) { return b.types ? b.types.length : (b.class && b.class !== "Pack" && b.class !== "Vehicle" && b.class !== "Chest" ? 50 : 99) }
 function ahAutoPackSep(ctx) {
   const inStorage = (uid) => { const p = ctx.placed.get(uid), b = p && ctx.binById && ctx.binById[p.bin]; return !!(b && b.zone === "storage") }   // (v0.79) Tidy packs the BAG only — never chests/mounts
   const bins = ctx.bins.filter(b => b.zone !== "storage").map(b => ({ binId: b.binId, types: b.types, class: b.class, cap: b.cap, validList: b.validList, validSet: b.validSet, packed: [] }))
@@ -5649,7 +5659,7 @@ function ahAutoPackSep(ctx) {
   const assign = {}
   for (const u of units) {
     const cands = bins.filter(b => ahFitsCont(ctx, u.itemId, b))
-      .sort((a, b) => ((a.types ? a.types.length : 99) - (b.types ? b.types.length : 99)) || ((b.cap - used(b)) - (a.cap - used(a))))
+      .sort((a, b) => (ahBinRank(a) - ahBinRank(b)) || ((b.cap - used(b)) - (a.cap - used(a))))   // the most particular bag first (a quiver, then a pouch), so the pack keeps its room
     for (const b of cands) { const trial = b.packed.concat([u]); if (ahPackInto(b, trial).size === trial.length) { b.packed.push(u); assign[u.uid] = b.binId; break } }
   }
   return assign
@@ -5683,7 +5693,7 @@ function ahApplyAutoPackSep(ctx) {
 /** Keyboard stow (separate): assign the unit to the first fitting bin. Returns true on success. */
 function ahStowSep(ctx, uid) {
   const u = ctx.unitById[uid]; if (!u) return false
-  const cands = ctx.bins.filter(b => b.zone !== "storage" && ahFitsCont(ctx, u.itemId, b)).sort((a, b) => (a.types ? a.types.length : 99) - (b.types ? b.types.length : 99))   // (v0.79) keyboard-stow packs the BAG only (chests/mounts via drag)
+  const cands = ctx.bins.filter(b => b.zone !== "storage" && ahFitsCont(ctx, u.itemId, b)).sort((a, b) => ahBinRank(a) - ahBinRank(b))   // (v0.79) keyboard-stow packs the BAG only (chests/mounts via drag)
   for (const bin of cands) { if (ahSepBinAccepts(ctx, bin, uid)) { ahAssignUnit(ctx, uid, bin.binId); return true } }
   return false
 }
@@ -5692,7 +5702,7 @@ function ahBinBoardSVG(ctx, bin) {
   const g = bin.geom
   const entries = []; ctx.placed.forEach((p, uid) => { if (p.bin === bin.binId && !p.of) { const u = ctx.unitById[uid]; if (u) entries.push({ uid, p, u }) } })
   const aria = bin.label + ", " + (entries.length ? entries.length + " packed" : "empty")
-  const hgt = (ctx.v2 && bin.cap < 4) ? g.originY + 1.5 * g.S * (bin.cap - 1) + g.S + 4 : g.height   // new look: a 2-space bin is 2 rows tall, not 4
+  const hgt = (ctx.v2 && bin.cap < 4 && g.ROWS === 4) ? g.originY + 1.5 * g.S * (bin.cap - 1) + g.S + 4 : g.height   // new look: a 2-space bin is 2 rows tall, not 4
   let s = '<svg class="ah-svg" role="img" aria-label="' + ahEscX(aria) + '" width="' + g.width.toFixed(0) + '" height="' + hgt.toFixed(0) + '">'
   for (const c of bin.validList) { const ct = ahCenter(g, c.col, c.row); s += ctx.v2 ? '<polygon class="ah2-cell" points="' + ahPts(ct.x, ct.y, g.S - 1) + '"/>' : '<polygon points="' + ahPts(ct.x, ct.y, g.S) + '" fill="rgba(0,0,0,0.26)" stroke="rgba(236,233,223,0.13)" stroke-width="2"/>' }
   for (const e of entries) {
@@ -5745,13 +5755,19 @@ function ahV2ItemSVG(g, centers, u, uid, canArrange, binId) {
     const p1 = v(c, i), p2 = v(c, i + 1); d += "M" + p1[0].toFixed(1) + " " + p1[1].toFixed(1) + "L" + p2[0].toFixed(1) + " " + p2[1].toFixed(1)
   }
   s += '<path class="ah2-edge" d="' + d + '"/>'
-  // the item's NAME on its shape (no pictures), shortened to what the shape's width can hold
-  const nm = u.name + (u.bundleQty != null && u.bundleQty > 1 ? " ×" + u.bundleQty : "")
+  // the item's NAME on its shape (no pictures): short form, two lines before it is ever cut (ah-carry-model.js)
   const span = Math.max(...centers.map(c => c.x)) - Math.min(...centers.map(c => c.x)) + g.HW
-  // long name on a small shape → a size smaller before cutting it short
-  const fitN = Math.floor(span / 5.6), fitS = Math.floor(span / 4.5), small = nm.length > fitN
-  const maxCh = Math.max(3, small ? fitS : fitN), label = nm.length > maxCh ? nm.slice(0, maxCh - 1) + "…" : nm
-  if (binId !== "ghost") s += '<text class="ah2-name' + (small ? " sm" : "") + '" x="' + mx.toFixed(1) + '" y="' + (my + 3.4).toFixed(1) + '" text-anchor="middle">' + ahEscX(label) + "</text>"
+  // write it on the widest row of the shape, so a tall or bent shape still gets its full width
+  const rows = {}; for (const c of centers) (rows[Math.round(c.y)] = rows[Math.round(c.y)] || []).push(c.x)
+  let ry = my, rw = 0, rx = mx
+  for (const y of Object.keys(rows)) { const xs = rows[y], w = Math.max(...xs) - Math.min(...xs) + g.HW; if (w > rw || (w === rw && Math.abs(y - my) < Math.abs(ry - my))) { rw = w; ry = Number(y); rx = (Math.max(...xs) + Math.min(...xs)) / 2 } }
+  const wide = rw || span, lab = hexLabel(u.name, wide), n = lab.lines.length
+  const count = u.bundleQty != null ? (u.bundleQty > 1 ? u.bundleQty : 0) : (Number(u.qty) > 1 ? Number(u.qty) : 0)
+  if (binId !== "ghost") {
+    const lh = lab.small ? 8.4 : 9.6, y0 = ry + 3.2 - (n - 1) * lh / 2 - (count ? 2.5 : 0)
+    lab.lines.forEach((ln, k) => { s += '<text class="ah2-name' + (lab.small ? " sm" : "") + '" x="' + rx.toFixed(1) + '" y="' + (y0 + k * lh).toFixed(1) + '" text-anchor="middle"' + (ln.length * (lab.small ? 4.3 : 5.4) > wide - 5 ? ' textLength="' + (wide - 5).toFixed(0) + '" lengthAdjust="spacingAndGlyphs"' : "") + ">" + ahEscX(ln) + "</text>" })   // a full word that is a hair too wide is squeezed, not cut
+    if (count) s += '<text class="ah2-count" x="' + rx.toFixed(1) + '" y="' + (y0 + n * lh - 0.5).toFixed(1) + '" text-anchor="middle">×' + count + "</text>"
+  }
   return s + "</g>"
 }
 function ahV2GhostHTML(ctx, held) {
@@ -5777,7 +5793,7 @@ function ahRenderBodyC(ctx) {
   const st = (key) => (vb && vb.has(key) ? " valid" : "") + (vs && vs.has(key) ? " swap" : "")
   const itemChip = (id) => { const it = ctx.byId[id]; if (!it) return ""; const m = ctx.metaById[id] || {}; return '<button type="button" class="ahc-chip' + (ahV2IsLanded(id) ? " ah2-land" : "") + '" style="--kc:' + it.color + '" data-c-it="' + ahEscX(id) + '" title="' + ahEscX(it.name) + '">' + ahEscX(it.name) + (m.carryType === "Container" ? '<span class="ahc-bagmark" aria-hidden="true">›</span>' : "") + "</button>" }
   const gearChip = (g) => { const c = cat[g.kind]; return '<button type="button" class="ahc-chip gear" data-c-gear="' + ahEscX(g.id) + '" title="' + ahEscX(c.name + (c.storage ? " · +" + c.storage + " bag" : "")) + '">' + ahEscX(c.name) + "</button>" }
-  const peg = (key, n) => ctx.canArrange ? Array.from({ length: n }, () => '<button type="button" class="ahc-peg" data-c-slot="' + key + '" aria-label="' + ahEscX("Add to " + (AH_SLOT_LABEL[key] || key)) + '">+</button>').join("") : ""
+  const peg = (key, n) => (ctx.canArrange && game.user && game.user.isGM) ? Array.from({ length: n }, () => '<button type="button" class="ahc-peg" data-c-slot="' + key + '" aria-label="' + ahEscX("Add to " + (AH_SLOT_LABEL[key] || key)) + '">+</button>').join("") : ""
   const box = (key, side, row) => {
     const label = key === "Chest" ? "Armour" : (AH_SLOT_LABEL[key] || key)
     const pos = ' style="grid-row:' + row + '" data-slot="' + key + '"'
@@ -5928,7 +5944,8 @@ function ahV2AddMenu(ctx, x, y, focus) {
   const mount = { title: "A mount", rows: [] }
   for (const key of Object.keys(AH_MOUNT_CATALOG)) { const m = AH_MOUNT_CATALOG[key]; mount.rows.push({ label: m.name, sub: "~" + m.cargo + " cargo", fn: () => addStash({ id: rid("m"), kind: "mount", type: key, name: m.name, location: "" }) }) }
   const head = '<div class="ah2-menu-h"><span><b>Add</b><i>' + ahEscX(Object.keys(wl).map(k => k + " " + (load[k] || 0) + "/" + wl[k]).join(" · ")) + "</i></span></div>"
-  ahV2Menu(ctx, x, y, head, focus === "store" ? [store, mount, wear] : [wear, store, mount])
+  const gm = !!(game.user && game.user.isGM)   // bags out of thin air are the GM's to hand out; a player wears real container items
+  ahV2Menu(ctx, x, y, gm ? head : '<div class="ah2-menu-h"><span><b>Add</b></span></div>', !gm ? [store, mount] : focus === "store" ? [store, mount, wear] : [wear, store, mount])
 }
 // Outfits: wear one · save what you have on · delete
 function ahV2OutfitMenu(ctx, x, y) {
@@ -6018,6 +6035,8 @@ function ahV2StashMenu(ctx, sid, x, y) {
   ])
 }
 // where a bag is worn: "on Back" / "on Belt" / "Strength"
+/** What a bag takes, in a few words ("arrows & bolts only", "small things"); "" = anything. */
+function ahBinTakes(bin) { return takesLabel(bin) }
 function ahV2BinWhere(ctx, bin) {
   if (bin.kind === "str") return "Strength bonus"
   if (bin.kind === "tack") return bin.where || ""
@@ -6034,7 +6053,7 @@ function ahV2BinMenu(ctx, binId, x, y) {
   if (bin.kind === "container") rows.push({ label: "Take it off", sub: inside.length ? inside.length + (inside.length === 1 ? " thing comes out" : " things come out") : "", fn: () => ahUnequip(ctx, binId.slice(3)) })
   else if (bin.kind === "gear") rows.push({ label: "Remove", sub: inside.length ? inside.length + (inside.length === 1 ? " thing comes out" : " things come out") : "", fn: () => { ahSetFlagQuiet(ctx.actor, "ahGear", ahGearList(ctx.actor).filter(z => "gr:" + z.id !== binId)) } })
   if (inside.length) rows.push({ label: "Empty it", sub: "all to not packed", fn: () => { for (const uid of inside) ctx.placed.delete(uid); ahPersistPlace(ctx) } })
-  ahV2Menu(ctx, x, y, '<div class="ah2-menu-h"><span><b>' + ahEscX(bin.label) + "</b><i>" + ahEscX([ahV2BinWhere(ctx, bin), ahFmt(bin.cap) + " spaces", bin.types ? bin.types.join(", ") + " only" : ""].filter(Boolean).join(" · ")) + "</i></span></div>", [{ title: "", rows }])
+  ahV2Menu(ctx, x, y, '<div class="ah2-menu-h"><span><b>' + ahEscX(bin.label) + "</b><i>" + ahEscX([ahV2BinWhere(ctx, bin), ahFmt(bin.cap) + " spaces", ahBinTakes(bin)].filter(Boolean).join(" · ")) + "</i></span></div>", [{ title: "", rows }])
 }
 // unpacked things: one line under the bags (each name drags into a bag or opens its menu on click)
 function ahV2NotPackedHTML(ctx, units) {
@@ -6063,7 +6082,7 @@ function ahV2Meter(meter, key, packed, loose, cap, over) {
   const b = document.createElement("div"); b.className = "ah2-mloose" + (over ? " over" : ""); b.style.width = prev.lp + "%"
   if (cap > 0 && packed + loose > cap) { const mk = document.createElement("i"); mk.className = "ah2-mcap"; mk.style.left = (cap / tot * 100) + "%"; meter.appendChild(mk) }
   meter.prepend(b); meter.prepend(a); meter.classList.add("ah2-meter")
-  meter.title = ahFmt(packed) + " packed · " + ahFmt(loose) + " loose · bags hold " + ahFmt(cap)
+  meter.title = ahFmt(packed) + " packed · " + ahFmt(loose) + " not packed · bags hold " + ahFmt(cap)
   _ahV2Meter.set(key, { pp, lp })
   if (prev.pp !== pp || prev.lp !== lp) setTimeout(() => { a.style.width = pp + "%"; b.style.width = lp + "%" }, 30)
 }
@@ -6081,7 +6100,7 @@ function ahV2ItemMenu(ctx, uid, x, y) {
     const g = grp("On the body")
     const slot = ctx.worn[realId] || "Back"
     if (m.carryType === "Weapon" && !m.twoHanded) { const inHand = slot === "LHand" || slot === "RHand"; g.rows.push({ label: inHand ? "Sheathe" : "Draw", sub: inHand ? "belt / hip / back" : "to a free hand", fn: () => ahDrawSheathe(ctx, realId) }) }
-    g.rows.push({ label: "Take off", sub: "to loose", fn: () => ahUnequip(ctx, realId) })
+    g.rows.push({ label: "Take off", sub: "not packed", fn: () => ahUnequip(ctx, realId) })
   } else if (!(u && u.bundleCount > 1)) {
     const free = ahFreeBody(ctx, m)
     const order = AH_DOLL_ORDER
@@ -6095,10 +6114,10 @@ function ahV2ItemMenu(ctx, uid, x, y) {
       if (b.zone !== "storage" && !ahCanBag(ctx, uid)) continue   // wear-only things never go in a bag — don't list every bag as "can't hold"
       let fits = false; for (let r = 0; r < 6 && !fits; r++) if (ahSepDropTarget(ctx, b, uid, r, null)) fits = true
       let used = 0; ctx.placed.forEach((q, id2) => { if (q.bin === b.binId && !q.of) { const u2 = ctx.unitById[id2]; if (u2) used += Number(u2.spaces) || 0 } })
-      const row = { label: b.label, sub: fits ? ahFmt(Math.max(0, b.cap - used)) + " free" : (ahBagAccepts(ctx, uid) || b.zone === "storage" ? "no room" : "can't hold this"), off: !fits, fn: () => { ahAssignUnit(ctx, uid, b.binId); ahV2Land(uid) } }
+      const row = { label: b.label, sub: fits ? ahFmt(Math.max(0, b.cap - used)) + " free" : ((ahFitWhy(ctx, realId, b) || "no room")), off: !fits, fn: () => { ahAssignUnit(ctx, uid, b.binId); ahV2Land(uid) } }
       ;(b.zone === "storage" ? store : bag).rows.push(row)
     }
-    if (inBin) grp("").rows.push({ label: "Take out", sub: "to loose", fn: () => ahUnplaceItem(ctx, uid) })
+    if (inBin) grp("").rows.push({ label: "Take out", sub: "not packed", fn: () => ahUnplaceItem(ctx, uid) })
   }
   const canUse = (it.type === "consumable" && (it.qty || 0) >= 1) || (it.uses && it.uses.value > 0)
   if (canUse) grp("").rows.push({ label: it.uses ? "Use a charge" : "Use one", sub: it.uses ? it.uses.value + (it.uses.max ? "/" + it.uses.max : "") + " left" : "×" + (it.qty || 1) + " left", fn: () => ahUseItem(ctx.actor, realId) })
@@ -6263,9 +6282,21 @@ function ahItemRules() { try { return game.settings.get(MOD, "ahItemRules") || {
 function ahRuleFor(item) { const k = ahItemRuleKey(item); if (!k) return null; const r = ahItemRules(); return (r && r[k]) || null }
 /** The hex shape an item's bag footprint uses: the DM's custom shape, else auto from cell count. */
 function ahEffectiveShape(item, cells) {
+  let own = null; try { own = carryOverride(item, ahLibDef(item)) } catch {}
+  if (own && Array.isArray(own.shape) && own.shape.length) return own.shape
   const rule = ahRuleFor(item)
   if (rule && Array.isArray(rule.shape) && rule.shape.length) return rule.shape
-  return ahShapeFor(Math.max(1, cells | 0), ahHashOf((item && item.id) || ""))
+  const n = Math.max(1, cells | 0)
+  let formed = null; try { if (AH.cfg().formSizes !== false) formed = formShape(AH.itemQty(item) > 1 ? "blob" : ahFormOf(item).style, n) } catch {}
+  return formed || ahShapeFor(n, ahHashOf((item && item.id) || ""))
+}
+/** How long or bulky an item is (ah-carry-model.js itemForm), read off the dnd5e item. */
+function ahFormOf(item) {
+  try {
+    const p = item && item.system && item.system.properties
+    const props = p instanceof Set ? p : Array.isArray(p) ? new Set(p) : new Set(Object.keys(p || {}).filter(k => p[k]))
+    return itemForm({ type: item.type, name: item.name, props })
+  } catch { return { min: 0, style: "blob" } }
 }
 // ── stackable bundling ──────────────────────────────────────────────────────
 // A big stack splits into BUNDLES of N: a quiver of 50 arrows at bundle 20 = three
@@ -6275,7 +6306,7 @@ function ahEffectiveShape(item, cells) {
 function ahBundleSize(item, cfg) {
   try {
     const whole = (v) => { const n = Math.floor(Number(v) || 0); return n > 0 ? n : 0 }   // bundle sizes are whole item counts
-    const ov = (item && item.flags && item.flags[MOD] && item.flags[MOD].meta) || {}
+    const ov = carryOverride(item, ahLibDef(item)) || {}
     if (typeof ov.bundle === "number") return whole(ov.bundle)
     const rule = ahRuleFor(item) || {}
     if (typeof rule.bundle === "number") return whole(rule.bundle)
@@ -6314,11 +6345,6 @@ const AH_PACK_CLASSES = new Set(["Pocket", "Pouch", "Pack", "Quiver"])          
 const AH_SIZE_PACKCOST = { Tiny: 1, Small: 1, Medium: 2, Large: 4, Huge: 6 }
 /** Can a `length`-class item enter a container of storage-class `klass`? Long → no small bags;
  *  Oversized → only Rack/Vehicle/Ship/Saddle. Compact (and unknown/empty class) → anything. */
-function lengthAllows(length, klass) {
-  if (length === "Oversized") return klass === "Rack" || klass === "Vehicle" || klass === "Ship" || klass === "Saddle"
-  if (length === "Long") return !AH_PACK_CLASSES.has(klass) && klass !== "ScrollCase"
-  return true
-}
 // Starter rule pack — explicit, curated, OVERRIDABLE defaults for common worn accessories. Replaces
 // wornByName substring-guessing as the engine's source of truth (any DM rule/flag beats this). Applied
 // in ahMeta only to non-armour/weapon/container carry types, so it never mis-slots e.g. "ring mail".
@@ -6328,7 +6354,7 @@ const AH_SEED_RULES = [
   { re: /\b(cloak|cape|mantle)\b/, p: { equipSlots: ["Back"] } },
   { re: /\b(boots|shoes|sandals|slippers|greaves|sabatons|footwear)\b/, p: { equipSlots: ["Feet"] } },
   { re: /\b(gloves|gauntlet|gauntlets|bracer|bracers|mittens?|vambrace)\b/, p: { equipSlots: ["Left Hand", "Right Hand"] } },
-  { re: /\b(amulet|necklace|pendant|periapt|talisman|brooch|torc|locket|medallion)\b/, p: { equipSlots: ["Neck"] } },
+  { re: /\b(amulet|necklace|pendant|periapt|talisman|brooch|torc|locket|medallion|holy symbol|reliquary)\b/, p: { equipSlots: ["Neck"] } },
   { re: /\b(belt|girdle|sash|baldric)\b/, p: { equipSlots: ["Belt"] } },
   { re: /\b(ring)\b/, p: { equipSlots: ["Left Ring", "Right Ring"] } },
 ]
@@ -6347,7 +6373,7 @@ function ahMeta(item) {
   // Size and Length Class are three INDEPENDENT properties now.
   const POLEARM_RE = /\b(pike|halberd|glaive|lance|quarterstaff|longspear|long spear|partisan|guisarme|naginata|poleaxe|polearm|pole arm|ranseur|bardiche)\b/
   const TREASURE_RE = /\b(gem|gemstone|jewel|jewelry|jewellery|diamond|ruby|emerald|sapphire|pearl|gold|silver|platinum|coin|coins|ingot|necklace|crown|tiara)\b/
-  const LONG_NAME_RE = /\b(pike|halberd|lance|glaive|naginata|spear|trident|polearm|pole arm|quarterstaff|staff|staves|ladder|long\s?spear|partisan|ranseur|guisarme|bardiche|bill)\b/
+  const LONG_NAME_RE = /\b(pike|halberd|lance|glaive|naginata|spear|trident|polearm|pole arm|quarterstaff|staff|staves|ladder|pole|oar|fishing\s?(rod|pole)|long\s?spear|partisan|ranseur|guisarme|bardiche|bill)\b/
   const COILABLE_RE = /\b(rope|hempen|silk\s?rope|chain|cable|tent|bedroll|blanket|net|tarp|canvas|sack|cord|twine)\b/
   const categorySizeDefault = (type, sub, props, name) => {
     switch (type) {
@@ -6363,7 +6389,7 @@ function ahMeta(item) {
   const deriveCarryType = (sys, type, sub, size, name, wLb) => {
     switch (type) {
       case "weapon": return "Weapon"
-      case "equipment": { if (["light", "medium", "heavy", "shield", "armor", "natural"].includes(sub)) return "Armor"; if (sub === "clothing") return "Clothing"; if (["trinket", "ring", "rod", "wand"].includes(sub)) return "Miscellaneous"; const ac = safe(() => num(sys && sys.armor && sys.armor.value), null); return ac != null && ac > 0 ? "Armor" : "Clothing" }
+      case "equipment": { if (["light", "medium", "heavy", "shield", "armor", "natural"].includes(sub)) return "Armor"; if (sub === "clothing") return "Clothing"; if (["trinket", "ring", "rod", "wand"].includes(sub)) return "Miscellaneous"; const ac = safe(() => num(sys && sys.armor && sys.armor.value), null); return ac != null && ac > 0 ? "Armor" : "Miscellaneous" }
       case "consumable": return "Consumable"
       case "tool": return "Tool"
       case "container": case "backpack": return "Container"
@@ -6413,21 +6439,7 @@ function ahMeta(item) {
   }
   // (v0.75) storageTypes — which container CLASSES may hold this item (replaces the single `baggable`
   // boolean). Long/Oversized items are filtered out of pack-class containers via lengthAllows().
-  const deriveStorageTypes = (carryType, type, sub, size, length) => {
-    if (carryType === "Container") return ["None"]                         // a pack can't be stuffed in another pack
-    let base
-    if (type === "consumable") {
-      if (sub === "ammo" || sub === "ammunition") base = ["Pouch", "Quiver", "Pack", "Chest", "Vehicle"]
-      else if (sub === "scroll") base = ["Pocket", "Pouch", "ScrollCase", "Pack", "Chest", "Vehicle"]
-      else base = ["Pocket", "Pouch", "Pack", "Chest", "Vehicle"]          // potion / vial / food
-    }
-    else if (carryType === "Treasure" || size === "Tiny") base = ["Pocket", "Pouch", "Pack", "Chest", "Vehicle", "Ship"]
-    else if (type === "tool") base = ["Pouch", "Pack", "Chest", "Vehicle", "Ship"]   // small tools fit a pouch/holster
-    else if (carryType === "Weapon") base = ["Pack", "Chest", "Vehicle", "Ship", "Rack"]
-    else if (carryType === "Armor" || carryType === "Clothing" || carryType === "Cargo") base = ["Chest", "Vehicle", "Ship"]   // NOT a worn bag
-    else base = ["Pouch", "Pack", "Chest", "Vehicle", "Ship"]              // general / miscellaneous
-    return base.filter((k) => lengthAllows(length, k))
-  }
+  const deriveStorageTypes = (carryType, type, sub, size, length, nm, slots) => storageFor({ carryType, type, sub, size, length, name: nm, slots })   // the table lives in ah-carry-model.js
   const deriveGrants = (type, sub, name) => safe(() => {
     if (type === "container" || type === "backpack") {
       // (v0.78) Back = ATTACHMENT POINTS (anchors), not inventory. A backpack is NET 0: it consumes the
@@ -6501,7 +6513,15 @@ function ahMeta(item) {
       if (Array.isArray(rule.integratedEquipment)) integratedEquipment = rule.integratedEquipment.slice()
     }
     // per-item DM override flag → most specific, wins over the world rule + seed + derived
-    const ov = safe(() => { const f = item && item.flags && item.flags[MOD]; return (f && f.meta) || null }, null)
+    const ownOv = safe(() => { const f = item && item.flags && item.flags[MOD]; return (f && f.meta) || null }, null)
+    const ov = safe(() => carryOverride(item, ahLibDef(item)), ownOv)   // the RealmScreen library item's settings, the item's own laid over them
+    // a container is a KIND of bag (pouch / quiver / scroll case / pack): its size, what it takes, where it's worn
+    let bag = null
+    if (carryType === "Container" || (ov && ov.carryType === "Container")) {
+      bag = bagSpec(name, ov && ov.bag)
+      const slotsSet = (rule && Array.isArray(rule.equipSlots)) || (ov && Array.isArray(ov.equipSlots))
+      if (bag.slots && !slotsSet) { equipSlots = bag.slots.slice(); needsBackPoint = false }
+    }
     if (ov) {
       if (ov.size) size = ov.size
       if (ov.carryType) carryType = ov.carryType
@@ -6511,7 +6531,7 @@ function ahMeta(item) {
       if (Array.isArray(ov.coversSlots)) coversSlots = ov.coversSlots.slice()
       if (Array.isArray(ov.integratedEquipment)) integratedEquipment = ov.integratedEquipment.slice()
     }
-    const storageTypes = stOverride || deriveStorageTypes(carryType, type, sub, size, length)
+    const storageTypes = stOverride || deriveStorageTypes(carryType, type, sub, size, length, name, equipSlots)
     const longItem = length !== "Compact"
     // baggable = fits in any WORN bag (pocket/pouch/pack/quiver/scroll case). Armor/clothing/containers
     // and long/oversized things don't — they're worn or only go in a chest/wagon/ship. DM-overridable.
@@ -6519,7 +6539,7 @@ function ahMeta(item) {
     let ignoreSlot = false
     if (rule) { if (typeof rule.baggable === "boolean") baggable = rule.baggable; if (typeof rule.ignoreSlot === "boolean") ignoreSlot = rule.ignoreSlot }
     if (ov) { if (typeof ov.baggable === "boolean") baggable = ov.baggable; if (typeof ov.ignoreSlot === "boolean") ignoreSlot = ov.ignoreSlot }
-    return { size, weight: wLb, length, carryType, equipSlots, storageTypes, packedCost: (AH_SIZE_PACKCOST[size] || 1), equippedCost: 0, allowedContainers: containersForSize(size), longItem, twoHanded: eq.twoHanded, needsBackPoint, grantsSlots: deriveGrants(type, sub, name), covers: coversSlots, coversSlots, attachmentTypes: [], integratedEquipment, baggable, ignoreSlot, override: !!ov, nonPhysical: false }
+    return { size, weight: wLb, length, carryType, equipSlots, storageTypes, packedCost: (AH_SIZE_PACKCOST[size] || 1), equippedCost: 0, allowedContainers: containersForSize(size), longItem, twoHanded: eq.twoHanded, needsBackPoint, grantsSlots: deriveGrants(type, sub, name), covers: coversSlots, coversSlots, attachmentTypes: [], integratedEquipment, baggable, ignoreSlot, bag: carryType === "Container" ? (bag || bagSpec(name, null)) : null, override: !!ownOv, fromLibrary: !!ov && !ownOv, nonPhysical: false }
   } catch {
     return { size: "Medium", weight: null, length: "Compact", carryType: "Miscellaneous", equipSlots: [], storageTypes: ["Pack", "Chest", "Vehicle"], packedCost: 1, equippedCost: 0, allowedContainers: ["Backpack", "Chest", "Wagon"], longItem: false, twoHanded: false, needsBackPoint: false, grantsSlots: null, covers: null, coversSlots: null, attachmentTypes: [], integratedEquipment: [], baggable: true, ignoreSlot: false, nonPhysical: false }
   }
@@ -6599,22 +6619,22 @@ function ahArtThumb(img, color, fallbackIcon) {
 // type enforcement, and mount/world containers come in later phases.
 const AH_GEAR = {
   // — Belt —
-  coinPurse:   { name: "Coin Purse",         slot: "Belt",       storage: 1,  class: "Pocket",     restrict: "Tiny items only", types: ["general"] },
+  coinPurse:   { name: "Coin Purse",         slot: "Belt",       storage: 1,  class: "Pocket",     restrict: "Coins, gems & tiny things" },
   pouch:       { name: "Belt Pouch",         slot: "Belt",       storage: 2,  class: "Pouch" },
   bigPouch:    { name: "Large Belt Pouch",   slot: "Belt",       storage: 4,  class: "Pouch" },
-  scrollCase:  { name: "Scroll Case",        slot: "Belt / Back", storage: 6, class: "ScrollCase", restrict: "Scrolls only", types: ["scroll"] },
+  scrollCase:  { name: "Scroll Case",        slot: "Belt / Back", storage: 6, class: "ScrollCase", restrict: "Scrolls & papers", types: ["scroll"] },
   waterskin:   { name: "Waterskin",          slot: "Belt" },
   toolHolster: { name: "Tool Holster",       slot: "Belt",       storage: 2,  class: "Pouch",      restrict: "Small tools only", types: ["tool"] },
   // — Chest —
   bandolier:   { name: "Bandolier",          slot: "Chest",      storage: 4,  class: "Pouch",      restrict: "Potions, scrolls, ammo, small tools", types: ["potion", "scroll", "ammo", "tool"] },
-  potionBand:  { name: "Potion Bandolier",   slot: "Chest",      storage: 6,  class: "Pouch",      restrict: "Potions only", types: ["potion"] },
+  potionBand:  { name: "Potion Bandolier",   slot: "Chest",      storage: 6,  class: "Pouch",      restrict: "Potions & vials", types: ["potion"] },
   // — Back —
   satchel:     { name: "Satchel",            slot: "Back",       storage: 8,  class: "Pack" },
   backpack:    { name: "Backpack",           slot: "Back",       storage: 12, class: "Pack", grants: { Back: 1 } },
   bigBackpack: { name: "Large Backpack",     slot: "Back",       storage: 18, class: "Pack", grants: { Back: 1 } },
   huntingPack: { name: "Hunting / Frame Pack", slot: "Back",     storage: 24, class: "Pack", grants: { Back: 1 } },
-  quiver:      { name: "Quiver",             slot: "Back",       storage: 4,  class: "Quiver",     restrict: "Bow + arrows/bolts", types: ["ammo"] },
-  boltCase:    { name: "Bolt Case",          slot: "Back",       storage: 4,  class: "Quiver",     restrict: "Bolts only", types: ["ammo"] },
+  quiver:      { name: "Quiver",             slot: "Back",       storage: 4,  class: "Quiver",     restrict: "Arrows & bolts", types: ["ammo"] },
+  boltCase:    { name: "Bolt Case",          slot: "Back",       storage: 4,  class: "Quiver",     restrict: "Arrows & bolts", types: ["ammo"] },
   // — single-item holders (worn; hold one equipped item, no bag space) —
   sheath:      { name: "Sheath",             slot: "Hip / Belt", holds: "a one-handed weapon", grants: { "Right Hip": 1 } },
   gwSling:     { name: "Great Weapon Sling", slot: "Back",       holds: "a two-handed weapon", grants: { Back: 1 } },
@@ -6926,7 +6946,8 @@ function ahSuitUp(ctx) {
     const m = ctx.metaById[it.id]; if (!m || !(m.equipSlots || []).length) return false
     if (m.carryType === "Clothing" || m.carryType === "Armor" || m.carryType === "Container") return true
     const slots = (m.equipSlots || []).map(s => AH_SLOT_KEY[s] || s)
-    return slots.length > 0 && slots.every(s => s === "Back")   // cloak / bedroll
+    if (slots.length > 0 && slots.every(s => s === "Back")) return true   // cloak / bedroll
+    return m.carryType === "Miscellaneous" && slots.length > 0 && slots.every(s => s === "Head" || s === "Face" || s === "Neck" || s === "Feet" || s === "LRing" || s === "RRing")   // hat, amulet, boots, ring
   }
   // clothing/armor first, then grantor packs, then plain back items (bedroll/cloak)
   const pri = (it) => { const m = ctx.metaById[it.id]; return (m.carryType === "Clothing" || m.carryType === "Armor") ? 0 : (m.grantsSlots ? 1 : 2) }
@@ -7291,9 +7312,15 @@ function ahDragItem(ctx, id, from, ev) {
   const occ0 = ahOccupancy(ctx); ctx.validSwap = new Set()
   for (const s of (m.equipSlots || [])) { const k = AH_SLOT_KEY[s] || s; if (k !== "Back" && occ0[k] && !ctx.validBody.has(k)) ctx.validSwap.add(k) }
   let ghostRot = -1
-  const paintGhost = () => { if (!ctx.ghostEl || !ctx.held) return; if (ctx.v2) { if (ghostRot !== ctx.held.rot) { ghostRot = ctx.held.rot; ctx.ghostEl.innerHTML = ahV2GhostHTML(ctx, ctx.held) } } else ctx.ghostEl.textContent = it.name }
+  // over a bag that won't take it, the ghost says why ("arrows & bolts only", "small things", "no room")
+  const whyNot = () => { const b = ctx.hoverBin && ctx.binById && ctx.binById[ctx.hoverBin]; if (!b || ahSepDropTarget(ctx, b, ctx.held.id, ctx.held.rot, ctx.hoverCell)) return ""; const u = ctx.unitById[ctx.held.id]; return (ahFitWhy(ctx, u ? u.itemId : ctx.held.id, b) || "no room") }
+  const paintGhost = () => { if (!ctx.ghostEl || !ctx.held) return; if (ctx.v2) { const why = ctx.separate ? whyNot() : "", key = ctx.held.rot + "|" + why; if (ghostRot !== key) { ghostRot = key; ctx.ghostEl.innerHTML = ahV2GhostHTML(ctx, ctx.held) + (why ? '<span class="ah2-gwhy">' + ahEscX(b2(why)) + "</span>" : ""); ctx.ghostEl.classList.toggle("no", !!why) } } else ctx.ghostEl.textContent = it.name }
+  function b2(t) { return t.charAt(0).toUpperCase() + t.slice(1) }
   if (ctx.ghostEl) { paintGhost(); ctx.ghostEl.style.display = "block"; ahMoveGhost(ctx, ev) }
   if (ctx.wrapEl) ctx.wrapEl.classList.add("ah2-drag")
+  // the moment it is picked up: which bags could take it (any turn of the shape), so they light up and the rest dim
+  ctx.canBins = null
+  if (ctx.separate && ctx.v2) { ctx.canBins = new Set(); for (const b of (ctx.bins || [])) { try { for (let r = 0; r < 6; r++) if (ahSepDropTarget(ctx, b, ctx.held.id, r, null)) { ctx.canBins.add(b.binId); break } } catch {} } }
   ahRenderDoll(ctx); ahRenderBoard(ctx); ahRenderTray(ctx)
   // coalesce hover-recompute + board redraw to one paint per frame (mousemove can fire >100/s)
   const sx = ev.clientX, sy = ev.clientY   // drag origin → a small movement threshold (below)
@@ -7311,7 +7338,7 @@ function ahDragItem(ctx, id, from, ev) {
       let hc = null
       if (hb) { const holder = ctx.binHolders && ctx.binHolders[hb]; const svg = holder && holder.querySelector(".ah-svg"); const bin = ctx.binById[hb]; hc = ahPixelCellGeom(svg, bin && bin.geom, lastE) }
       if (hb !== ctx.hoverBin || !ahCellEq(hc, ctx.hoverCell) || ctx.held.rot !== ctx.hoverRot) {   // repaint only when the target hex (or rotation) changes
-        ctx.hoverBin = hb; ctx.hoverCell = hc; ctx.hoverRot = ctx.held.rot; ahRenderBoard(ctx)
+        ctx.hoverBin = hb; ctx.hoverCell = hc; ctx.hoverRot = ctx.held.rot; ahRenderBoard(ctx); paintGhost()
       }
       return
     }
@@ -7338,6 +7365,7 @@ function ahDragItem(ctx, id, from, ev) {
     document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", cancelPtr); window.removeEventListener("keydown", key, true); window.removeEventListener("wheel", wheel, true)
     if (ctx.ghostEl) ctx.ghostEl.style.display = "none"
     if (ctx.wrapEl) ctx.wrapEl.classList.remove("ah2-drag")
+    ctx.canBins = null
     const held = ctx.held; ctx.held = null; const vb = ctx.validBody || new Set(); const vs = ctx.validSwap || new Set(); ctx.validBody = null; ctx.validSwap = null; const hc = ctx.separate ? null : (e ? ahPixelCell(ctx, e) : ctx.hover); ctx.hover = null; ctx.hoverBin = null; ctx.hoverCell = null; ctx.hoverRot = null
     if (!held) return
     let done = false
@@ -7426,13 +7454,12 @@ function ahBuildPanel(actor, opts = {}) {
       }
     } else {
       ctx.bundleN[it.id] = 1
-      const u = { uid: it.id, id: it.id, itemId: it.id, name: it.name, img: it.img, uses: it.uses, color: it.color, shape: it.shape, spaces: it.spaces }
+      const u = { uid: it.id, id: it.id, itemId: it.id, name: it.name, img: it.img, uses: it.uses, color: it.color, shape: it.shape, spaces: it.spaces, qty: it.qty }
       ctx.units.push(u); ctx.unitById[u.uid] = u
     }
   }
   // the bag exists ONLY when a container is equipped; size = per-container slots × #containers
-  const containerN = ahEquippedIds(ctx).filter(id => metaById[id] && metaById[id].carryType === "Container").length
-  const baseBag = (containerN > 0 ? capacity * containerN : 0) + ahGearStorage(actor)   // containers + add-on storage gear
+  const baseBag = ahContCapTotal(ctx) + ahGearStorage(actor)   // containers + add-on storage gear
   const bagCapacity = ctx.mount ? mountBags(actor).reduce((n, b) => n + (Number(b.cap) || 0), 0)   // a Mount: its tack bags (or a cart's bed)
     : (baseBag > 0 ? baseBag + ahStrBonus(actor, cfg) : 0)                // Strength upgrades a bag you actually have
   ctx.bagCapacity = bagCapacity
@@ -7548,7 +7575,7 @@ function ahBuildPanel(actor, opts = {}) {
       tidy.addEventListener("click", (e) => { e.stopPropagation(); if (v2) _ahV2Toast = { key: ahActorKey(actor), looseBefore: looseBagN, t: Date.now() }; if (ctx.separate) { ahApplyAutoPackSep(ctx) } else { ctx.placed = ahAutoPack(ctx); ahSavePlace(ctx.actor, ahPlaceObj(ctx)) } })   // setFlag/updateItem re-renders the whole panel with consistent counts
       bagSec.ctl.appendChild(tidy)
     }
-    if (!ctx.mount) {   // a Mount's bags come from its tack (Tack spots above), not the Add menu
+    if (!ctx.mount && isGM) {   // a Mount's bags come from its tack (Tack spots above), not the Add menu; made-up bags are GM-only
     const add = document.createElement("button"); add.type = "button"; add.className = "ah-ghostbtn"; add.innerHTML = ahIcon("plus") + " Add"; add.title = "Add a belt, backpack, pouch…"
     add.addEventListener("click", (e) => { e.stopPropagation(); if (v2) { const r = e.currentTarget.getBoundingClientRect(); ahV2AddMenu(ctx, r.left, r.bottom); return } ahOpenGearMenu(actor, bagSec.ctl, add) })
     bagSec.ctl.appendChild(add)
@@ -7570,14 +7597,14 @@ function ahBuildPanel(actor, opts = {}) {
       for (const bin of ctx.bins) {
         if (bin.zone === "storage") continue   // (v0.79) world containers render in their own Storage section below
 
-        const card = document.createElement("div"); card.className = "ah-bin" + (bin.kind === "str" ? " str" : ""); card.setAttribute("data-bin", bin.binId); ctx.binCards[bin.binId] = card
+        const card = document.createElement("div"); card.className = "ah-bin" + (bin.kind === "str" ? " str" : "") + (bin.small ? " sm" : ""); card.setAttribute("data-bin", bin.binId); ctx.binCards[bin.binId] = card
         const bh = document.createElement("div"); bh.className = "ah-bin-head"
         const tlabel = bin.types ? (bin.types.length > 1 ? bin.types[0] + " +" + (bin.types.length - 1) : bin.types[0]) : ""
         const nativeCap = (ahBinding(ctx) && bin.kind === "container") ? ahNativeCapLabel(ctx, bin.binId.slice(3)) : ""   // real dnd5e capacity (display-only)
         const capSpan = document.createElement("span"); capSpan.className = "ah-bin-cap"; ctx.binCapEls[bin.binId] = capSpan
         if (v2) {
           // new look: the bag's name opens its menu; under it, where it's worn and what it takes
-          const sub = [ahV2BinWhere(ctx, bin), bin.types ? bin.types.join(", ") + " only" : ""].filter(Boolean).join(" · ")
+          const sub = [ahV2BinWhere(ctx, bin), ahBinTakes(bin)].filter(Boolean).join(" · ")
           bh.innerHTML = (ctx.canArrange && bin.kind !== "str" ? '<button type="button" class="ah2-bin-nm" data-bin-menu="' + ahEscX(bin.binId) + '">' : '<span class="ah2-bin-nm">') + ahEscX(bin.label) + (ctx.canArrange && bin.kind !== "str" ? "</button>" : "</span>") + (sub ? '<span class="ah2-bin-sub">' + ahEscX(sub) + "</span>" : "") + (nativeCap ? '<span class="ah-bin-native" title="dnd5e container capacity">' + ahEscX(nativeCap) + "</span>" : "")
           bh.appendChild(capSpan)
           card.appendChild(bh)
@@ -7602,6 +7629,12 @@ function ahBuildPanel(actor, opts = {}) {
         bins.appendChild(card)
       }
       bagCol.appendChild(bins)
+      if (v2) {   // what the colours mean: one small key under the bags, only the kinds this character carries
+        const KEY = [["weapon", "Weapon"], ["armor", "Armour & clothes"], ["tool", "Tool"], ["consumable", "Consumable"], ["treasure", "Treasure"], ["gear", "Bag & cargo"], ["other", "Other"]]
+        const have = new Set(); for (const id of Object.keys(ctx.metaById || {})) { const m = ctx.metaById[id]; have.add(AH_V2_KIND[(m && m.carryType) || "Miscellaneous"] || "other") }
+        const rows = KEY.filter(k => have.has(k[0]))
+        if (rows.length > 1) { const key = document.createElement("div"); key.className = "ah2-key"; key.setAttribute("aria-label", "What the colours mean"); key.innerHTML = rows.map(k => '<span><i style="background:var(--ah2-k-' + k[0] + ')"></i>' + k[1] + "</span>").join(""); bagCol.appendChild(key) }
+      }
       if (ctx.canArrange) bins.addEventListener("pointerdown", (e) => { if (e.button !== 0 || e.target.closest("button")) return; const t = e.target.closest("[data-item]"); if (t) ahDragItem(ctx, t.getAttribute("data-item"), "bag", e) })
       if (v2 && ctx.canArrange) bins.addEventListener("click", (e) => { const b = e.target.closest("[data-bin-menu]"); if (b) { e.stopPropagation(); ahV2BinMenu(ctx, b.getAttribute("data-bin-menu"), e.clientX, e.clientY) } })
     } else {

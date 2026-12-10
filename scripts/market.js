@@ -98,7 +98,7 @@ export async function openMarket(id, { quiet = false } = {}) {
     delete d._id; delete d.folder; delete d.ownership; delete d.sort
     items[r.itemId] = d
   }
-  await game.settings.set(MOD, "openMarket", { market: m, items, at: Date.now() })
+  await game.settings.set(MOD, "openMarket", { market: m, items, rateText: synced().rateText || "", at: Date.now() })
   if (!quiet) { emit({ t: "market.show", id }); showMarket(null, id); toRealm({ type: "market.opened", id }) }
   return { ok: true, id, rows: m.rows.length }
 }
@@ -451,8 +451,10 @@ Hooks.once("ready", () => {
   try {
     game.socket?.on(CHANNEL, (m) => {
       if (!m || typeof m.t !== "string") return
-      if (m.t === "market.show") showMarket(null, m.id || null)
-      else if (m.t === "market.hide") hideMarket()
+      // Only the GM can write the open market (a world setting), so trust that, not the message: any player's
+      // browser can send these.
+      if (m.t === "market.show") { if (openNow()) showMarket(null, m.id || null) }
+      else if (m.t === "market.hide") { if (!openNow()) hideMarket() }
       else if (m.t === "market.deal") onDeal(m)
     })
   } catch { /* no socket */ }

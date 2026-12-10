@@ -139,6 +139,8 @@ function panelClass() {
       if (!data._stats) data._stats = {}
       data._stats.compendiumSource = doc.pack ? doc.uuid : (doc._stats?.compendiumSource ?? null)
       delete data._id
+      // a world item keeps its link to the item it was copied from (RealmScreen's mark, market buy-back, carry settings)
+      if (!doc.pack && !doc.parent) data.flags = { ...(data.flags || {}), "pendant-bridge": { ...(data.flags?.["pendant-bridge"] || {}), defId: doc.id } }
       await actor.createEmbeddedDocuments("Item", [data])
       ui.notifications?.info(`${doc.name} → ${actor.name}`)
     }

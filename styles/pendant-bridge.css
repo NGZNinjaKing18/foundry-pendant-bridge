@@ -1460,11 +1460,24 @@ body.pb-look .ProseMirror.resize-cursor { cursor: var(--cursor-ew-resize, col-re
 .ah-panel.ah-v2 .ah2-np-it:hover { background: color-mix(in srgb, var(--kc) 34%, transparent); }
 /* bag header (new look): name opens the bag's menu; where it's worn + what it takes underneath */
 .ah-panel.ah-v2 .ah-bin-head { flex-wrap: wrap; row-gap: 0; }
+/* a small bag (pouch, quiver, scroll case): the card is as narrow as its few hexes; its "what it takes" line wraps */
+.ah-panel.ah-v2 .ah-bin.sm { max-width: 132px; }
+/* picked something up: bags that can take it light up, the rest step back */
+.ah-panel.ah-v2.ah2-drag .ah-bin.can:not(.drop-no) { border-color: var(--ah2-good); opacity: 1; }
+.ah-panel.ah-v2.ah2-drag .ah-bin.cant:not(.drop-no) { opacity: 0.4; }
+/* the colour key under the bags */
+.ah-panel.ah-v2 .ah2-key { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 8px; font-size: 11px; color: var(--ah2-mute); }
+.ah-panel.ah-v2 .ah2-key span { display: inline-flex; align-items: center; gap: 5px; }
+.ah-panel.ah-v2 .ah2-key i { width: 9px; height: 9px; border-radius: 2px; }
+.ah-panel.ah-v2 .ah-bin.sm .ah2-bin-sub { white-space: normal; line-height: 1.25; }
 .ah-panel.ah-v2 .ah2-bin-nm { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ah2-ink); background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
 .ah-panel.ah-v2 button.ah2-bin-nm:hover { color: var(--ah2-accent); text-decoration: underline; text-underline-offset: 2px; }
 .ah-panel.ah-v2 .ah2-bin-sub { order: 9; flex-basis: 100%; font-size: 10.5px; color: var(--ah2-mute); }
 .ah-panel.ah-v2 .ah-bin-cap { margin-left: auto; }
 .ah-panel.ah-v2 .ah2-name.sm { font-size: 8px; stroke-width: 2.2px; }
+.ah-panel.ah-v2 .ah2-count { fill: var(--ah2-ink); opacity: 0.8; font: 600 7.5px var(--font-primary, "Signika"), sans-serif; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.55); stroke-width: 2px; stroke-linejoin: round; }
+.theme-light .ah-panel.ah-v2 .ah2-count { stroke: rgba(255, 255, 255, 0.7); }
+.ah-panel.ah-v2 .ah2-gwhy { display: block; margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--ah2-bad, #d8615f); }
 /* the "where" chip on each row of the system's own inventory list (new look) — outside the panel, so it
    uses Foundry's theme variables directly */
 .ah2-where { display: inline-block; align-self: flex-start; margin-top: 2px; font: inherit; font-size: 11px; line-height: 1.5; padding: 0 6px; border-radius: 3px; cursor: pointer; touch-action: none;
