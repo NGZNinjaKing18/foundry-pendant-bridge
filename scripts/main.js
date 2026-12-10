@@ -55,7 +55,7 @@ import {} from "./item-panel.js"     // Item panel window: Compendium tab + shee
 import { setItemCaptureSender } from "./item-capture.js"   // items handed out during a live game → RealmScreen (item.handout)
 import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver / gold)
 import { bagSpec, bagCap, libraryDefOf, carryOverride, spacesOverride, hexLabel, itemForm, formShape, lengthAllows, typeTag, storageFor, takesLabel, fitReason } from "./ah-carry-model.js"   // Anti-Hammer: what kind of bag a container is + carry settings from the RealmScreen library item
-import { importCoreItems } from "./realm-items.js"   // RealmScreen items: green d20 mark on linked items + importing dnd5e's mundane items
+import { importCoreItems, importCoreFeats } from "./realm-items.js"   // RealmScreen items: green d20 mark on linked items + importing dnd5e's mundane items
 import { setMarketSender, marketsSet, openMarket, closeMarket } from "./market.js"   // RealmScreen local markets: pop-up shop, Buy/Sell in Albuna coins, money readout
 import {} from "./ration-guard.js"   // a D&D Beyond re-import never changes rations
 import { setBestMomentSender, bestMomentGrant, bestMomentClear } from "./best-moment.js"   // Best Moment winner: gold glow + advantage on the first d20
@@ -1580,6 +1580,12 @@ function itemCard(it) {
     price: sys.price ? { value: sys.price.value ?? 0, denomination: sys.price.denomination || "gp" } : null,
     weight: sys.weight ? (typeof sys.weight === "object" ? sys.weight.value : sys.weight) : null,
     quantity: sys.quantity ?? null, props, tags, durability, prices, activities: Object.keys(sys.activities || {}).length, effects: it.effects?.size || 0,
+    // The Feats page's squares (RealmScreen lib/featModel.mjs): kind, prerequisites, uses
+    ...(it.type === "feat" ? { feat: {
+      sub: sys.type?.subtype || "", level: sys.prerequisites?.level ?? null, repeatable: !!sys.prerequisites?.repeatable,
+      items: [...(sys.prerequisites?.items || [])], requirements: sys.requirements || "", ident: sys.identifier || "",
+      uses: sys.uses?.max || null, per: (Array.isArray(sys.uses?.recovery) ? sys.uses.recovery[0]?.period : null) || null,
+    } } : {}),
   }
 }
 
@@ -4472,6 +4478,7 @@ async function handleCommand(msg) {
       return bridge.reply(msg.reqId, { type: "cards.state", ok: true, ...cardsState(msg) })
     // Main menus (scripts/main-menu.js): RealmScreen sends them all; "preview" shows one on the GM's screen.
     case "items.importCore": return bridge.reply(msg.reqId, { type: "items.importCore", ...(await importCoreItems({ dryRun: !!msg.dryRun })) })
+    case "feats.importCore": return bridge.reply(msg.reqId, { type: "feats.importCore", ...(await importCoreFeats({ dryRun: !!msg.dryRun, sources: Array.isArray(msg.sources) ? msg.sources : null })) })
     case "markets.set": { if (!game.user?.isGM) throw new Error("Only the GM can do that"); return bridge.reply(msg.reqId, { type: "markets.set", ...(await marketsSet(msg)) }) }
     case "market.open": return bridge.reply(msg.reqId, { type: "market.open", ...(await openMarket(String(msg.id || ""))) })
     case "market.close": return bridge.reply(msg.reqId, { type: "market.close", ...(await closeMarket()) })
