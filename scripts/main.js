@@ -1636,8 +1636,10 @@ function sortInventory() {
     try { concentrating = a.effects?.some?.(e => Array.from(e.statuses || []).includes("concentrating")) || false } catch {}
     let tags = []
     try { tags = a.getFlag(MOD, "tags") || [] } catch {}
+    let sheetPills = []
+    try { sheetPills = pbSheetPills(a).map(p => ({ ...p, src: p.img ? resolveImg(p.img) : "" })) } catch {}   // src = full address, for RealmScreen's preview
     return {
-      id: a.id, name: a.name, type: a.type, folder: a.folder?.id || null, sort: a.sort ?? 0,
+      id: a.id, name: a.name, type: a.type, folder: a.folder?.id || null, sort: a.sort ?? 0, sheetPills,
       img: resolveImg(a.img), tokenImg: resolveImg(a.prototypeToken?.texture?.src || "") || null,
       creatureType: (t && typeof t === "object" ? t.value : (typeof t === "string" ? t : null)) || null,
       subtype: (t && typeof t === "object" ? t.subtype : null) || null,
@@ -8163,3 +8165,58 @@ globalThis.PendantBridge.ahItemFoot = (it) => {
   let m = null; try { m = ahMeta(it) } catch {}
   return { counted: true, spaces: AH.itemSpaces(it, cfg, eff), long: !!(m && (m.longItem || m.length === "Long" || m.length === "Oversized")) }
 }
+
+// ══════════════════════════════════════════════════════════════
+// Shown on the sheet: a thing a character is known for (a crown they never take off…), set in RealmScreen
+// (Actors page › On the sheet) and kept on the actor: flags.pendant-bridge.sheetPills = [{ id, name, img, text }].
+// Drawn as a card at the front of dnd5e's big-pill row (creature type, race, background) on the Details tab,
+// in that row's own look. Hover = picture, name and text; click = the picture big. Not tied to Anti-Hammer.
+// ══════════════════════════════════════════════════════════════
+function pbSheetPills(actor) {
+  let v = []; try { v = actor.getFlag(MOD, "sheetPills") || [] } catch {}
+  return (Array.isArray(v) ? v : []).filter(p => p && (p.name || p.img)).map(p => ({ id: String(p.id || ""), name: String(p.name || ""), img: String(p.img || ""), text: String(p.text || "") }))
+}
+const pbPillEsc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+/** Keep only plain text plus underline / bold / italic / line breaks from RealmScreen's little editor. */
+function pbPillText(html) {
+  const keep = { U: "u", B: "b", STRONG: "b", I: "i", EM: "i" }
+  const box = document.createElement("div"); box.innerHTML = String(html || "")
+  const walk = (n) => [...n.childNodes].map(c => {
+    if (c.nodeType === 3) return pbPillEsc(c.textContent)
+    if (c.nodeType !== 1) return ""
+    if (c.tagName === "BR") return "<br>"
+    const inner = walk(c), t = keep[c.tagName]
+    if (t) return "<" + t + ">" + inner + "</" + t + ">"
+    return (c.tagName === "DIV" || c.tagName === "P") ? inner + "<br>" : inner
+  }).join("")
+  return walk(box).replace(/(<br>)+$/, "")
+}
+function pbPillTip(p) {
+  return '<div class="pb-pill-tip">' + (p.img ? '<img src="' + pbPillEsc(resolveImg(p.img)) + '" alt="">' : "") + "<b>" + pbPillEsc(p.name) + "</b>" + (p.text ? "<p>" + pbPillText(p.text) + "</p>" : "") + "</div>"
+}
+function pbPillHTML(p, i) {
+  return '<div class="pill-lg texture pb-sheet-pill" data-pb-pill="' + i + '" role="button" tabindex="0" aria-label="' + pbPillEsc(p.name) + '" data-tooltip-html="' + pbPillEsc(pbPillTip(p)) + '" data-tooltip-direction="LEFT">' +
+    (p.img ? '<img class="pb-sheet-pill-img" src="' + pbPillEsc(resolveImg(p.img)) + '" alt="" draggable="false">' : "") +
+    '<div class="name name-stacked"><span class="title">' + pbPillEsc(p.name) + "</span></div></div>"
+}
+function pbShowPill(p) {
+  if (!p || !p.img) return
+  try {
+    const IP = foundry?.applications?.apps?.ImagePopout ?? globalThis.ImagePopout
+    new IP({ src: resolveImg(p.img), window: { title: p.name || "" } }).render(true)
+  } catch (e) { console.warn("[pendant-bridge] sheet pill picture failed", e) }
+}
+function pbDressSheet(app, html) {
+  const actor = app && (app.actor || (app.document && app.document.documentName === "Actor" ? app.document : null)); if (!actor) return
+  const root = (html instanceof HTMLElement) ? html : (html && html[0]) ? html[0] : (app.element instanceof HTMLElement ? app.element : (app.element && app.element[0]) || null); if (!root) return
+  root.querySelectorAll(".pb-sheet-pill").forEach(n => n.remove())
+  const row = root.querySelector(".pills-lg"); if (!row) return
+  const list = pbSheetPills(actor); if (!list.length) return
+  row.insertAdjacentHTML("afterbegin", list.map(pbPillHTML).join(""))
+  row.querySelectorAll(".pb-sheet-pill").forEach(el => {
+    const open = (e) => { e.preventDefault(); e.stopPropagation(); pbShowPill(list[Number(el.dataset.pbPill)]) }
+    el.addEventListener("click", open)
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") open(e) })
+  })
+}
+for (const h of ["renderActorSheet", "renderActorSheetV2"]) Hooks.on(h, (app, html) => { try { pbDressSheet(app, html) } catch (e) { console.warn("[pendant-bridge] sheet pill failed", e) } })

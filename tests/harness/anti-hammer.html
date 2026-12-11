@@ -32,6 +32,8 @@ body { margin: 0; background: #0d100c; font: 14px/1.4 var(--font-primary); color
 .window-content { overflow: auto; flex: 1; height: 760px; }
 .sheet-head { display: flex; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--color-border); align-items: center; }
 .sheet-head .pic { width: 64px; height: 64px; border-radius: 6px; background: linear-gradient(135deg,#6b5a3e,#2c2418); border: 1px solid var(--color-border); }
+.sheet-head .pic:has(img) { width: 150px; height: 150px; background: none; overflow: visible; }
+.sheet-head .pic img[data-edit] { width: 150px; height: 150px; object-fit: cover; border-radius: 6px; display: block; }
 .sheet-head h2 { margin: 0; font-family: "Roboto Slab", serif; font-size: 22px; }
 .sheet-head .sub { color: var(--color-text-subtle); font-size: 12px; }
 nav.tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--color-border); }
@@ -44,6 +46,10 @@ nav.tabs a.active { color: var(--color-text-emphatic); border-color: #c9a46a; }
 .native-list .item-row { display: flex; justify-content: space-between; align-items: center; padding: 3px 4px; border-bottom: 1px solid rgba(127,127,127,.15); }
 .native-list .name { display: flex; flex-direction: column; } .native-list .title { color: var(--color-text-primary); } .native-list .subtitle { font-size: 11px; }
 body.tall .window-content { height: auto !important; }
+/* stand-in for dnd5e's big-pill row (Details tab on the real sheet; here under the header) */
+.pills-lg { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--color-border); }
+.pill-lg { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--color-border); border-radius: 6px; background: rgba(127,127,127,.08); cursor: pointer; }
+.pill-lg .name-stacked { display: flex; flex-direction: column; } .pill-lg .title { font-family: "Roboto Slab", serif; font-weight: 700; } .pill-lg .subtitle { font-size: 11px; color: var(--color-text-subtle); }
 body.tall #notes, body.tall #bar { display: none; }
 #notes { padding: 0 14px 14px; color: #888; font-size: 12px; max-width: 1100px; }
 </style>
@@ -169,7 +175,8 @@ class Sheet {
     el.innerHTML = `
       <header class="window-header"><i class="fa-solid fa-user"></i><span class="t">${a.name} <span style="opacity:.55;font-family:Signika;font-size:12px">· ${this.look === "new" ? "NEW look" : "classic"}</span></span><i class="fa-solid fa-xmark"></i></header>
       <div class="window-content">
-        <div class="sheet-head"><div class="pic"></div><div><h2>${a.name}</h2><div class="sub">${a.system.details?.race || ""} · STR ${a.system.abilities?.str?.value ?? "?"}</div></div></div>
+        <div class="sheet-head"><div class="pic">${a.img ? `<img data-edit="img" src="${a.img}" alt="">` : ""}</div><div><h2>${a.name}</h2><div class="sub">${a.system.details?.race || ""} · STR ${a.system.abilities?.str?.value ?? "?"}</div></div></div>
+        ${a.type === "character" ? `<div class="pills-lg"><div class="pill-lg"><div class="name name-stacked"><span class="title">Humanoid</span><span class="subtitle"></span></div></div><div class="pill-lg"><div class="name name-stacked"><span class="title">${a.system.details?.race || "Race"}</span><span class="subtitle">Medium</span></div></div></div>` : ""}
         <nav class="tabs">${a.type === "pendant-bridge.mount" ? '<a>Cargo</a><a class="active">Tack &amp; Bags</a><a>Effects</a><a>Description</a>' : '<a>Details</a><a class="active">Inventory</a><a>Features</a><a>Spells</a><a>Effects</a><a>Biography</a>'}</nav>
         <div class="tab active" data-tab="inventory">
           <div class="native-list"><h4>dnd5e inventory (the system's own list)</h4><ol class="item-list">${items.map(i => `<li class="item" data-item-id="${i.id}" data-entry-id="${i.id}"><div class="item-row"><div class="item-name item-action"><div class="name name-stacked"><span class="title">${i.name}${(i.system.quantity || 1) > 1 ? " ×" + i.system.quantity : ""}</span><span class="subtitle">${i.type}</span></div></div><div class="item-detail item-weight">${i.system.weight?.value ?? 0} lb</div></div></li>`).join("")}</ol></div>
@@ -229,9 +236,12 @@ window.PIXI = { Container: class { addChild(c) { return c } }, Graphics: class {
 
 <script type="module">
 // ═════════ characters ═════════
+// a stand-in picture for the crown (drawn after the user's reference photo) and a painted stand-in portrait
+const CROWN = "foundry-pendant-bridge/tests/harness/crown-band-s.png"   // a Foundry-style path (from the served root)
+const PORTRAIT = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 150"><defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b4a5e"/><stop offset="1" stop-color="#1c2330"/></linearGradient></defs><rect width="150" height="150" fill="url(#b)"/><path d="M20 150 C24 118 50 108 75 108 C100 108 126 118 130 150 Z" fill="#4a2f45"/><rect x="66" y="92" width="18" height="20" fill="#c99b7e"/><path d="M44 66 C42 30 108 30 106 66 C108 90 92 104 75 104 C58 104 42 90 44 66 Z" fill="#dbb092"/><path d="M40 70 C30 30 60 18 76 20 C98 18 124 34 110 72 C108 52 100 40 76 40 C54 40 44 52 40 70 Z" fill="#2a1d1a"/><path d="M40 70 C36 96 40 120 30 134 C44 128 46 104 46 80 Z M110 72 C114 96 110 120 120 134 C106 128 104 104 104 80 Z" fill="#2a1d1a"/><ellipse cx="62" cy="70" rx="3" ry="2" fill="#2b2b2b"/><ellipse cx="88" cy="70" rx="3" ry="2" fill="#2b2b2b"/><path d="M68 90 Q75 94 82 90" stroke="#9c6250" stroke-width="2" fill="none"/></svg>')
 const it = (name, type, sys = {}, extra = {}) => ({ name, type, system: { quantity: 1, weight: { value: 1, units: "lb" }, equipped: false, ...sys }, ...extra })
 const CAST = {
-  thorn: { _id: "thorn0000000001", name: "Thorn Ashvale", system: { abilities: { str: { value: 14 } }, details: { gender: "male", race: "Human Fighter" } }, items: [
+  thorn: { _id: "thorn0000000001", name: "Thorn Ashvale", img: PORTRAIT, system: { abilities: { str: { value: 14 } }, details: { gender: "male", race: "Human Fighter" } }, items: [
     it("Longsword", "weapon", { weight: { value: 3 }, equipped: true, type: { value: "martialM" } }),
     it("Dagger", "weapon", { weight: { value: 1 }, quantity: 2, type: { value: "simpleM" } }),
     it("Shortbow", "weapon", { weight: { value: 2 }, type: { value: "simpleR" } }),
@@ -330,6 +340,12 @@ const pick = (id, v) => { const e = document.getElementById(id); if (v != null &
 pick("look", Q.get("look")); pick("width", Q.get("width"))
 if (Q.get("theme")) { pick("theme", Q.get("theme")); document.body.dataset.theme = Q.get("theme") }
 if (Q.get("who")) { const c = Object.values(CAST).find(c => c.name.toLowerCase().startsWith(Q.get("who").toLowerCase())); if (c) who.value = c._id }
+// ?pill=1 → Thorn has a "shown on the sheet" crown (actor flag sheetPills, as RealmScreen's Actors page sets it)
+if (Q.get("pill")) {
+  const a = game.actors.get(CAST.thorn._id)
+  a.flags["pendant-bridge"] = a.flags["pendant-bridge"] || {}
+  a.flags["pendant-bridge"].sheetPills = [{ id: "crown", name: "Monarchs Crown", img: CROWN, text: "Silver Crown with 3 Crescent moons surrounding the Faceted stone of Loonara. Commissioned by <u>Caitra Lunareth</u> and worn by all of Loonara's Rulers since." }]
+}
 // ?stash=1 → the character also owns a chest at camp, a horse at the stable and a ship's hold with a few things in it
 if (Q.get("stash")) {
   const a = game.actors.get(who.value), byName = (n) => a.items.find(i => i.name.startsWith(n))
