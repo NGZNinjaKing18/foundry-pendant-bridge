@@ -181,10 +181,57 @@ const VIAL_RE = /\b(potion|vial|flask|elixir|philter|antitoxin|acid|alchemist'?s
 const POUCH_WEAPON_RE = /\b(dagger|knife|dart|sling|blowgun|shuriken)\b/i
 const BIG_WEAR = new Set(["Head", "Feet", "Back", "Clothes", "Chest", "Left Hand", "Right Hand", "Belt"])
 
+// The item GROUPS the rules are written in (the rows of the "what goes in what" table), and the default table.
+// The GM can change the table from RealmScreen (Foundry › Settings › Bags & containers): setStoreRules().
+export const ITEM_GROUPS = [
+  { id: "treasure", label: "Coins, gems, jewellery" },
+  { id: "tiny", label: "Rings, trinkets, wands" },
+  { id: "potion", label: "Potions, vials, flasks, oil" },
+  { id: "consumable", label: "Food and other supplies" },
+  { id: "ammo", label: "Arrows, bolts, ammunition" },
+  { id: "scroll", label: "Scrolls, maps, letters" },
+  { id: "tool", label: "Tools" },
+  { id: "general", label: "Everyday gear" },
+  { id: "smallWeapon", label: "Daggers, darts, slings" },
+  { id: "weapon", label: "Swords, axes, other weapons" },
+  { id: "clothing", label: "Spare clothes" },
+  { id: "wearable", label: "Hats, boots, cloaks, gloves" },
+  { id: "armor", label: "Armour and shields" },
+  { id: "cargo", label: "Bulky cargo" },
+  { id: "container", label: "Empty bags and packs" },
+]
+const BIGS = ["Pack", "Chest", "Vehicle", "Ship"]
+export const DEFAULT_STORE_RULES = {
+  goes: {
+    treasure: ["Pocket", "Pouch", ...BIGS], tiny: ["Pocket", "Pouch", ...BIGS],
+    potion: ["Pouch", ...BIGS], consumable: ["Pouch", ...BIGS], ammo: ["Pouch", "Quiver", ...BIGS], scroll: ["Pouch", "ScrollCase", ...BIGS],
+    tool: ["Pouch", ...BIGS], general: ["Pouch", ...BIGS],
+    smallWeapon: ["Pouch", ...BIGS, "Rack"], weapon: [...BIGS, "Rack"],
+    clothing: [...BIGS], wearable: [...BIGS],
+    armor: ["Chest", "Vehicle", "Ship"], cargo: ["Chest", "Vehicle", "Ship"], container: ["Chest", "Vehicle", "Ship"],
+  },
+  long: ["Chest", "Vehicle", "Ship", "Rack"],        // spear, staff, bow, pole
+  oversized: ["Vehicle", "Ship", "Rack"],            // pike, halberd, lance
+  longChestMin: LONG_CHEST_MIN,                       // a long thing needs a chest-kind container at least this big
+  oneSpace: ["Pocket", "Pouch"],                      // these take one-space things only
+}
+const classList = (v, d) => (Array.isArray(v) ? v.filter(k => STORE_CLASSES.includes(k)) : d.slice())
+/** The saved table laid over the defaults (anything missing or malformed falls back). */
+export function mergeStoreRules(saved) {
+  const s = saved && typeof saved === "object" ? saved : {}, d = DEFAULT_STORE_RULES, goes = {}
+  for (const g of ITEM_GROUPS) goes[g.id] = classList(s.goes && s.goes[g.id], d.goes[g.id])
+  const min = Number(s.longChestMin)
+  return { goes, long: classList(s.long, d.long), oversized: classList(s.oversized, d.oversized), longChestMin: Number.isFinite(min) && min >= 0 ? Math.floor(min) : d.longChestMin, oneSpace: classList(s.oneSpace, d.oneSpace) }
+}
+let RULES = mergeStoreRules(null)
+export function setStoreRules(saved) { RULES = mergeStoreRules(saved); return RULES }
+export function storeRules() { return RULES }
+
 /** Can a thing of this length go in a container of this class at all? */
 export function lengthAllows(length, klass) {
-  if (length === "Oversized") return klass === "Rack" || klass === "Vehicle" || klass === "Ship" || klass === "Saddle"
-  if (length === "Long") return klass === "Chest" || klass === "Rack" || klass === "Vehicle" || klass === "Ship" || klass === "Saddle" || !klass
+  if (!klass || klass === "Saddle") return true
+  if (length === "Oversized") return RULES.oversized.includes(klass)
+  if (length === "Long") return RULES.long.includes(klass)
   return true
 }
 /** The tag typed bags look at: "tool" | "potion" | "scroll" | "ammo" | "general". `sub` = dnd5e system.type.value. */
@@ -202,24 +249,26 @@ export function typeTag({ type, sub, name } = {}) {
   }
   return "general"
 }
-/** The container classes an item may go in. `slots` = where it can be worn (a hat or boots is not pouch-sized). */
-export function storageFor({ carryType, type, sub, size, length, name, slots } = {}) {
-  let base
-  if (carryType === "Container" || carryType === "Armor" || carryType === "Cargo") base = ["Chest", "Vehicle", "Ship"]
-  else if (carryType === "Clothing") base = ["Pack", "Chest", "Vehicle", "Ship"]
-  else if (carryType === "Weapon") base = (POUCH_WEAPON_RE.test(String(name || "")) ? ["Pouch"] : []).concat(["Pack", "Chest", "Vehicle", "Ship", "Rack"])
-  else {
-    const tag = typeTag({ type, sub, name })
-    const wearBig = (slots || []).some(s => BIG_WEAR.has(s))
-    base = []
-    if (carryType === "Treasure" || (size === "Tiny" && type !== "consumable" && !wearBig)) base.push("Pocket")
-    if (!wearBig) base.push("Pouch")
-    if (tag === "ammo") base.push("Quiver")
-    if (tag === "scroll") base.push("ScrollCase")
-    base.push("Pack", "Chest", "Vehicle", "Ship")
-  }
-  if ((length === "Long" || length === "Oversized") && !base.includes("Rack")) base.push("Rack")
-  return base.filter(k => lengthAllows(length, k))
+/** Which row of the table an item is. `slots` = where it can be worn (a hat or boots is not pouch-sized). */
+export function groupOf({ carryType, type, sub, size, name, slots } = {}) {
+  if (carryType === "Container") return "container"
+  if (carryType === "Armor") return "armor"
+  if (carryType === "Cargo") return "cargo"
+  if (carryType === "Clothing") return "clothing"
+  if (carryType === "Weapon") return POUCH_WEAPON_RE.test(String(name || "")) ? "smallWeapon" : "weapon"
+  if (carryType === "Treasure") return "treasure"
+  if ((slots || []).some(s => BIG_WEAR.has(s))) return "wearable"
+  const tag = typeTag({ type, sub, name })
+  if (tag !== "general") return tag
+  if (String(type || "").toLowerCase() === "consumable") return "consumable"
+  if (size === "Tiny") return "tiny"
+  return "general"
+}
+/** The container classes an item may go in: its row of the table, then the length rule. */
+export function storageFor(o = {}) {
+  const base = (RULES.goes[groupOf(o)] || []).slice()
+  if ((o.length === "Long" || o.length === "Oversized") && !base.includes("Rack")) base.push("Rack")
+  return base.filter(k => lengthAllows(o.length, k))
 }
 /** What a bag says it takes, for its card and menus ("arrows & bolts only", "small things", ""). */
 export function takesLabel(bin) {
@@ -241,9 +290,9 @@ export function fitReason(meta, tag, spaces, bin) {
       if (m.carryType === "Container") return "bags are worn, or kept in a chest or wagon"
       return takesLabel(c) || "can't hold this"
     }
-    if (m.length === "Long" && c.class === "Chest" && Number(c.cap) < LONG_CHEST_MIN) return "too long for this"
+    if (m.length === "Long" && c.class === "Chest" && Number(c.cap) < RULES.longChestMin) return "too long for this"
   } else if (m && (m.carryType === "Container" || m.carryType === "Armor" || m.carryType === "Clothing")) return "can't hold this"
   if (c.types && c.types.indexOf(tag) < 0) return takesLabel(c)
-  if ((c.class === "Pouch" || c.class === "Pocket") && (Number(spaces) || 1) > 1) return "too big: one-space things only"
+  if (RULES.oneSpace.includes(c.class) && (Number(spaces) || 1) > 1) return "too big: one-space things only"
   return ""
 }

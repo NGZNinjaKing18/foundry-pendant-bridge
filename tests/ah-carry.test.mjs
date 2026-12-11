@@ -116,3 +116,18 @@ test("what goes in what: the whole table", () => {
   assert.equal(fitReason({ carryType: "Armor", length: "Compact", storageTypes: ["Chest"] }, "general", 4, C.backpack), "armour is worn, or kept in a chest or wagon")
   assert.equal(fitReason({ carryType: "Weapon", length: "Long", storageTypes: ["Chest", "Rack"] }, "general", 2, C.sack), "too long for this")
 })
+
+import { setStoreRules, storeRules, groupOf } from "../scripts/ah-carry-model.js"
+test("the GM's table replaces the built-in one, row by row", () => {
+  assert.equal(groupOf({ carryType: "Armor" }), "armor")
+  assert.equal(groupOf({ carryType: "Miscellaneous", type: "equipment", slots: ["Feet"] }), "wearable")
+  assert.deepEqual(storageFor({ carryType: "Armor", length: "Compact" }), ["Chest", "Vehicle", "Ship"])
+  setStoreRules({ goes: { armor: ["Pack", "Chest", "Bogus"] }, long: ["Pack", "Rack"], longChestMin: 8 })
+  try {
+    assert.deepEqual(storageFor({ carryType: "Armor", length: "Compact" }), ["Pack", "Chest"])
+    assert.deepEqual(storageFor({ carryType: "Weapon", name: "Spear", length: "Long" }), ["Pack", "Rack"])
+    assert.equal(storeRules().longChestMin, 8)
+    assert.deepEqual(storeRules().goes.weapon, ["Pack", "Chest", "Vehicle", "Ship", "Rack"])   // untouched rows keep the default
+  } finally { setStoreRules(null) }
+  assert.equal(lengthAllows("Long", "Pack"), false)
+})

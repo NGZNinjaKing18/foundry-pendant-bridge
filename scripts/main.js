@@ -54,7 +54,7 @@ import {} from "./character-bar.js"   // a "Character" macro type: running it sw
 import {} from "./item-panel.js"     // Item panel window: Compendium tab + sheet Inventory tab buttons
 import { setItemCaptureSender } from "./item-capture.js"   // items handed out during a live game → RealmScreen (item.handout)
 import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver / gold)
-import { bagSpec, bagCap, libraryDefOf, carryOverride, spacesOverride, hexLabel, itemForm, formShape, lengthAllows, typeTag, storageFor, takesLabel, fitReason } from "./ah-carry-model.js"   // Anti-Hammer: what kind of bag a container is + carry settings from the RealmScreen library item
+import { bagSpec, bagCap, libraryDefOf, carryOverride, spacesOverride, hexLabel, itemForm, formShape, lengthAllows, typeTag, storageFor, takesLabel, fitReason, setStoreRules, storeRules, DEFAULT_STORE_RULES, ITEM_GROUPS, STORE_CLASSES, CLASS_TAKES } from "./ah-carry-model.js"   // Anti-Hammer: what kind of bag a container is + carry settings from the RealmScreen library item
 import { importCoreItems, importCoreFeats } from "./realm-items.js"   // RealmScreen items: green d20 mark on linked items + importing dnd5e's mundane items
 import { setMarketSender, marketsSet, openMarket, closeMarket } from "./market.js"   // RealmScreen local markets: pop-up shop, Buy/Sell in Albuna coins, money readout
 import {} from "./ration-guard.js"   // a D&D Beyond re-import never changes rations
@@ -310,6 +310,16 @@ Hooks.once("init", () => {
     default: {},
     onChange: () => ahOnConfigChanged()
   })
+  // What goes in what: the GM's table of item groups × container kinds (ah-carry-model.js), edited in
+  // RealmScreen (Foundry › Settings › Bags & containers). Empty = the built-in table.
+  game.settings.register(MOD, "ahStoreRules", {
+    scope:   "world",
+    config:  false,
+    type:    Object,
+    default: {},
+    onChange: () => { ahStoreSync(); ahOnConfigChanged() }
+  })
+  try { Hooks.once("ready", () => { ahStoreSync(); try { ahRerenderSheets() } catch {} }) } catch {}
   // DM-authored custom storage gear (belts/packs the players can add), keyed by id
   // → { name, storage, grants:{ slot: n } }. Merged on top of the built-in catalog.
   game.settings.register(MOD, "ahGearDefs", {
@@ -4596,6 +4606,15 @@ async function handleCommand(msg) {
       await ahRecomputeActor(a)
       return bridge.reply(msg.reqId, { type: "antihammer.actor", actor: AH.actorSummary(a, AH.cfg()) })
     }
+    case "antihammer.store.get": {
+      return bridge.reply(msg.reqId, ahStoreReply())
+    }
+    case "antihammer.store.set": {   // { rules } = the whole table; null = back to the built-in table
+      if (!game.user?.isGM) throw new Error("Only the GM can change what goes in which bag")
+      await game.settings.set(MOD, "ahStoreRules", msg.rules && typeof msg.rules === "object" ? msg.rules : {})
+      ahStoreSync()
+      return bridge.reply(msg.reqId, ahStoreReply())
+    }
     case "antihammer.rules.get": {
       return bridge.reply(msg.reqId, { type: "antihammer.rules", rules: ahItemRules() })
     }
@@ -5019,6 +5038,9 @@ function ahCanBag(ctx, id) { const u = ctx.unitById && ctx.unitById[id]; const m
 //   class ∈ item.storageTypes (or, for a class-less mount/world/custom bin, the legacy `baggable`),
 //   AND the length class allows that container class, AND the legacy type-narrowing (bandolier=potions,
 //   quiver=ammo …) still passes. Used by EVERY bin/container check so merged & separate agree.
+/** Load the GM's "what goes in what" table into the rules (ah-carry-model.js). */
+function ahStoreSync() { try { setStoreRules(game.settings.get(MOD, "ahStoreRules")) } catch { setStoreRules(null) } }
+function ahStoreReply() { let custom = false; try { custom = Object.keys(game.settings.get(MOD, "ahStoreRules") || {}).length > 0 } catch {} return { type: "antihammer.store", rules: storeRules(), defaults: DEFAULT_STORE_RULES, groups: ITEM_GROUPS, classes: STORE_CLASSES, classTakes: CLASS_TAKES, custom } }
 function ahFitsCont(ctx, realId, c) { return !ahFitWhy(ctx, realId, c) }
 /** Why it can't go in ("" = it can): the words shown while dragging and in the menus (ah-carry-model.js fitReason). */
 function ahFitWhy(ctx, realId, c) {
