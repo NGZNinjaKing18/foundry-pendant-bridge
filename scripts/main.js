@@ -8168,14 +8168,18 @@ globalThis.PendantBridge.ahItemFoot = (it) => {
 
 // ══════════════════════════════════════════════════════════════
 // Shown on the sheet: a thing a character is known for (a crown they never take off…), set in RealmScreen
-// (Actors page › On the sheet) and kept on the actor: flags.pendant-bridge.sheetPills = [{ id, name, img, text }].
+// (Actors page › On the sheet) and kept on the actor: flags.pendant-bridge.sheetPills = [{ id, name, img, text, size, layout }].
+// size = picture width in px (side) / picture height (top); layout = "side" (picture left, name right) | "top".
+// Everything about its look lives in that flag, so RealmScreen changes it without a module update.
 // Drawn as a card at the front of dnd5e's big-pill row (creature type, race, background) on the Details tab,
 // in that row's own look. Hover = picture, name and text; click = the picture big. Not tied to Anti-Hammer.
 // ══════════════════════════════════════════════════════════════
 function pbSheetPills(actor) {
   let v = []; try { v = actor.getFlag(MOD, "sheetPills") || [] } catch {}
-  return (Array.isArray(v) ? v : []).filter(p => p && (p.name || p.img)).map(p => ({ id: String(p.id || ""), name: String(p.name || ""), img: String(p.img || ""), text: String(p.text || "") }))
+  return (Array.isArray(v) ? v : []).filter(p => p && (p.name || p.img)).map(p => ({ id: String(p.id || ""), name: String(p.name || ""), img: String(p.img || ""), text: String(p.text || ""),
+    size: Math.max(40, Math.min(400, Number(p.size) || PB_PILL_SIZE)), layout: p.layout === "top" ? "top" : "side" }))
 }
+const PB_PILL_SIZE = 160
 const pbPillEsc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 /** Keep only plain text plus underline / bold / italic / line breaks from RealmScreen's little editor. */
 function pbPillText(html) {
@@ -8195,8 +8199,11 @@ function pbPillTip(p) {
   return '<div class="pb-pill-tip">' + (p.img ? '<img src="' + pbPillEsc(resolveImg(p.img)) + '" alt="">' : "") + "<b>" + pbPillEsc(p.name) + "</b>" + (p.text ? "<p>" + pbPillText(p.text) + "</p>" : "") + "</div>"
 }
 function pbPillHTML(p, i) {
-  return '<div class="pill-lg texture pb-sheet-pill" data-pb-pill="' + i + '" role="button" tabindex="0" aria-label="' + pbPillEsc(p.name) + '" data-tooltip-html="' + pbPillEsc(pbPillTip(p)) + '" data-tooltip-direction="LEFT">' +
-    (p.img ? '<img class="pb-sheet-pill-img" src="' + pbPillEsc(resolveImg(p.img)) + '" alt="" draggable="false">' : "") +
+  const top = p.layout === "top", sz = p.size
+  const imgCss = top ? "width:100%;max-height:" + sz + "px" : "width:" + sz + "px;max-height:" + Math.round(sz * 0.65) + "px"
+  const boxCss = top ? "" : "min-height:" + Math.max(76, Math.round(sz * 0.65) + 12) + "px"
+  return '<div class="pill-lg texture pb-sheet-pill' + (top ? " pb-pill-top" : "") + '" style="' + boxCss + '" data-pb-pill="' + i + '" role="button" tabindex="0" aria-label="' + pbPillEsc(p.name) + '" data-tooltip-html="' + pbPillEsc(pbPillTip(p)) + '" data-tooltip-direction="LEFT">' +
+    (p.img ? '<img class="pb-sheet-pill-img" style="' + imgCss + '" src="' + pbPillEsc(resolveImg(p.img)) + '" alt="" draggable="false">' : "") +
     '<div class="name name-stacked"><span class="title">' + pbPillEsc(p.name) + "</span></div></div>"
 }
 function pbShowPill(p) {
