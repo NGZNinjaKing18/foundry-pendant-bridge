@@ -20,6 +20,21 @@ export const COINS = [
   { key: "cp", label: "Bronze", abbr: "bp" },
 ]
 export const NOT_ALBUNA = ["pp", "ep"]
+/** Switched off on purpose (so the Albuna-folder default leaves it alone). */
+export const STANDARD = "standard"
+/** The Actors folder whose characters count coins the Albuna way by default (and every folder inside it). */
+export const ALBUNA_FOLDERS = ["chronicles of albuna"]
+const lc = (s) => String(s || "").trim().toLowerCase()
+/**
+ * Should this actor be switched to Albuna coins by default? Only characters / NPCs that have never been
+ * switched either way, inside an Albuna folder (`folderNames` = its folder and every parent's name).
+ */
+export function wantsAlbunaDefault({ type, flag, folderNames = [], worldTitle = "" }) {
+  if (type !== "character" && type !== "npc") return false
+  if (flag === ALBUNA || flag === STANDARD) return false
+  const homes = [...ALBUNA_FOLDERS, lc(worldTitle)].filter(Boolean)
+  return folderNames.some(n => homes.includes(lc(n)))
+}
 export const RATE_TEXT = "100 bronze = 1 silver · 25 silver = 1 gold"
 
 const whole = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0 }

@@ -25,7 +25,7 @@
 // ──────────────────────────────────────────────────────────────
 
 import { isAlbuna, purseText } from "./albuna-model.js"
-import { pay, receive, moneyText, priceBronze, sellFor, normalizeMarkets, normalizeMarket, ownedFor, SELLABLE, stacks, GENERAL, GENERAL_SELL_RATE, generalRows, sellBronze, normalizeRegions, priceChoices, pickChoice } from "./market-model.js"
+import { pay, receive, moneyText, priceBronze, sellFor, normalizeMarkets, normalizeMarket, ownedFor, sellable, stacks, GENERAL, GENERAL_SELL_RATE, generalRows, sellBronze, normalizeRegions, priceChoices, pickChoice, moneyCoins } from "./market-model.js"
 import { libraryItems } from "./realm-items.js"
 
 const MOD = "pendant-bridge"
@@ -135,7 +135,7 @@ function generalSource() {
   const rows = generalRows(lib, MOD).map(r => {
     const choices = priceChoices(byId.get(r.itemId)?.flags?.[MOD]?.prices, r.bronze, regions, day)
     const c = pickChoice(choices, here)
-    return { ...r, choices, ask: !c, bronze: c ? c.bronze : r.bronze, sell: c?.sell ?? null, used: c?.used ?? null }
+    return { ...r, choices, here: c?.ref || "", ask: !c, bronze: c ? c.bronze : r.bronze, sell: c?.sell ?? null, used: c?.used ?? null }
   })
   return {
     id: GENERAL, name: "General market", area: "", note: "", local: false, buys: true, sellRate: GENERAL_SELL_RATE,
@@ -207,6 +207,24 @@ async function sellOne(src, actor, it, amount, itemId, used = null) {
   return true
 }
 
+// ── coins, drawn like dnd5e's currency row (its own coin pictures) ──
+const COIN = { gp: { name: "gold", dnd: "gp" }, sp: { name: "silver", dnd: "sp" }, cp: { name: "bronze", dnd: "cp" } }
+const coinImg = (k) => { try { return CONFIG.DND5E?.currencies?.[COIN[k].dnd]?.icon || "" } catch { return "" } }
+const coinPic = (k) => { const src = coinImg(k); return src ? `<img class="pb-coin-pic" src="${esc(src)}" alt="">` : `<i class="pb-coin-dot" inert></i>` }
+/** A price as coins: "18 ●gold 4 ●silver" (each number in its coin's colour). */
+export function priceHTML(bronze) {
+  const cs = moneyCoins(bronze)
+  if (!cs.length) return `<span class="pb-coins pb-coins-free">free</span>`
+  return `<span class="pb-coins" data-tooltip="${esc(moneyText(bronze))}">${cs.map(c => `<span class="pb-coin pb-coin-${c.key}">${coinPic(c.key)}<b>${c.n}</b></span>`).join("")}</span>`
+}
+/** The purse: one box per Albuna coin (gold, silver, bronze) with its count — read-only. */
+export function purseHTML(actor, tip = "") {
+  if (!actor) return `<span class="pb-mk-purse pb-purse-row"><span class="pb-purse-box">—</span></span>`
+  const cur = actor.system?.currency || {}
+  const old = ["pp", "ep"].filter(k => Number(cur[k]) > 0)
+  return `<span class="pb-mk-purse pb-purse-row" data-tooltip="${esc(tip || `${actor.name}'s money`)}">${["gp", "sp", "cp"].map(k => `<span class="pb-purse-box pb-coin-${k}" data-tooltip="${COIN[k].name}">${coinPic(k)}<b>${Math.max(0, Math.floor(Number(cur[k]) || 0))}</b></span>`).join("")}${old.length ? `<span class="pb-purse-box pb-purse-old" data-tooltip="Not Albuna coins">${old.map(k => `${Math.floor(cur[k])} ${k}`).join(" · ")}</span>` : ""}</span>`
+}
+
 // ── the window ────────────────────────────────────────────────
 function myActors() {
   const own = game.actors?.filter(a => a.type === "character" && a.isOwner) || []
@@ -215,14 +233,27 @@ function myActors() {
 }
 const MARK_ICON = { magic: "fa-solid fa-wand-sparkles", attune: "fa-solid fa-link" }
 const MARK_TIP = { magic: "Magical", attune: "Needs attunement", worn: "Worn" }
+/**
+ * RealmScreen's region boxes (Items page): small squares in the picture's top-left corner, each with the
+ * region's outline and its price on top. Region picked → just that region's box, lit; none picked → one box
+ * per region the item has its own price in. Hover = "Central: 18 gold (sells 12 gold, used 7 gold)".
+ */
+function regionBoxes(r) {
+  const regs = (r.choices || []).filter(c => c.ref)
+  if (!regs.length) return ""
+  const shown = r.here ? regs.filter(c => c.ref === r.here) : regs
+  if (!shown.length) return ""
+  const tip = (c) => `${c.name}: ${moneyText(c.bronze)}${c.sell != null ? ` · sells for ${moneyText(c.sell)}` : ""}${c.used != null ? ` · used ${moneyText(c.used)}` : ""}`
+  return `<span class="pb-mk-regions">${shown.map(c => `<span class="pb-mk-regbox${r.here ? " is-on" : ""}" data-tooltip="${esc(tip(c))}">${c.path ? `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="${esc(c.path)}" fill-rule="evenodd"/></svg>` : ""}<b>${moneyCoins(c.bronze).map(x => `<span class="pb-coin-${x.key}">${x.n}${x.key === "cp" ? "b" : x.key[0]}</span>`).join("") || "free"}</b></span>`).join("")}</span>`
+}
 /** One square (the user's sketch): picture + marks, title, price, Buy | Sell. Shared with the mount's Market tab. */
 export function cellHTML(r, { buy = true, sell = null, sellTip = "", extra = "", actions = true } = {}) {
   const out = r.stock === 0
   const marks = (r.marks || []).map(k => `<i class="pb-mk-mark ${MARK_ICON[k] || "fa-solid fa-triangle-exclamation"}" data-tooltip="${esc(MARK_TIP[k] || k)}" inert></i>`).join("")
   return `<div class="pb-mk-cell${out ? " is-out" : ""}" data-item="${esc(r.itemId)}" data-name="${esc(r.name.toLowerCase())}" data-cat="${esc(r.cat || "")}">
-    <div class="pb-mk-pic">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : `<i class="fa-solid fa-box" inert></i>`}${marks ? `<span class="pb-mk-marks">${marks}</span>` : ""}</div>
+    <div class="pb-mk-pic">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : `<i class="fa-solid fa-box" inert></i>`}${marks ? `<span class="pb-mk-marks">${marks}</span>` : ""}${regionBoxes(r)}</div>
     <div class="pb-mk-title" data-tooltip="${esc(r.name)}">${esc(r.name)}</div>${extra}
-    <div class="pb-mk-price">${esc(moneyText(r.bronze))}${r.ask ? ` · <span class="pb-mk-many" data-tooltip="${esc(r.choices.map(c => `${c.name}: ${moneyText(c.bronze)}`).join(" · "))}">${r.choices.length} prices</span>` : ""}${r.stock != null ? ` · <span class="pb-mk-stock">${out ? "sold out" : `${r.stock} left`}</span>` : ""}</div>
+    <div class="pb-mk-price">${r.ask ? `<span class="pb-mk-from">from</span>${priceHTML(Math.min(...r.choices.map(c => c.bronze)))}` : priceHTML(r.bronze)}${r.stock != null ? ` · <span class="pb-mk-stock">${out ? "sold out" : `${r.stock} left`}</span>` : ""}</div>
     <div class="pb-mk-bar${sell == null ? " pb-mk-one" : ""}">
       <button type="button" class="pb-mk-buy" ${actions ? 'data-action="buy"' : ""} ${!buy || out ? "disabled" : ""}>Buy</button>
       ${sell == null ? "" : `<button type="button" class="pb-mk-sell" data-action="sell" ${sell ? "" : "disabled"} data-tooltip="${esc(sellTip)}">Sell</button>`}
@@ -270,27 +301,27 @@ function marketClass() {
       const all = marketSources(), m = this.source, actor = this.actor, actors = myActors()
       const el = document.createElement("div")
       el.className = "pb-market-body standard-form"
-      const owned = actor ? [...actor.items].filter(i => SELLABLE.includes(i.type)) : []
+      const owned = actor ? [...actor.items].filter(i => sellable(i, { needPrice: false })) : []
       const pays = (bronze, flags) => (m.local ? sellFor(m, bronze) : sellBronze(m, bronze, flags?.[MOD]?.sell))
       const cells = m.rows.map(r => {
         const have = actor ? ownedFor(owned, r, MOD) : null
         return cellHTML(r, { buy: !!actor, sell: !!(actor && m.buys && have), sellTip: m.buys ? (have ? (r.ask ? "Sell yours — the price depends on the region" : `Sell yours for ${moneyText(m.local ? sellFor(m, r.bronze, r.sell) : (r.sell ?? sellBronze(m, r.bronze, r.sellFlag)))}`) : "You don't have one") : "This market doesn't buy" })
       }).join("")
       const listed = new Set(m.rows.map(r => ownedFor(owned, r, MOD)?.id).filter(Boolean))
-      const others = m.buys ? owned.filter(i => !listed.has(i.id) && !i.system?.equipped) : []
+      const others = m.buys ? owned.filter(i => !listed.has(i.id) && !i.system?.equipped && sellable(i)) : []
       const hint = m.local ? [m.area, m.note].filter(Boolean).join(" — ") : (marketRegions().length ? "Everything in the item library. Prices follow the region you're in; with no region picked, items priced by region ask when you buy." : "Everything in the item library, at its list price.") + " Sells back at half unless the item or region says otherwise."
       el.innerHTML = `
         <header class="pb-mk-head">
           ${actors.length > 1 ? `<select name="actor" aria-label="Buying as">${actors.map(a => `<option value="${a.id}" ${a.id === this.actorId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>` : `<b>${esc(actor?.name || "No character")}</b>`}
           ${m.local ? "" : regionHTML()}
-          <span class="pb-mk-purse" data-tooltip="${esc(m.rateText || "")}"><i class="fa-solid fa-coins" inert></i> ${esc(actor ? purseText(actor.system?.currency || {}) : "—")}</span>
+          ${purseHTML(actor, m.rateText || "")}
         </header>
         ${all.length > 1 ? `<nav class="pb-mk-src" aria-label="Markets">${all.map(s => `<a class="pb-mk-srcitem${s.id === m.id ? " active" : ""}" data-action="source" data-src="${esc(s.id)}"><i class="${s.local ? "fa-solid fa-store" : "fa-solid fa-scale-balanced"}" inert></i> ${esc(s.name)}</a>`).join("")}</nav>` : ""}
         ${hint ? `<p class="hint">${esc(hint)}</p>` : ""}
         ${!actor ? `<p class="hint">You need a character of your own to trade.</p>` : ""}
         ${m.local ? "" : findHTML(m.rows, this.q, this.cat)}
         <div class="pb-mk-grid">${cells}<p class="hint pb-mk-none" ${m.rows.length ? "hidden" : ""}>${m.rows.length ? "Nothing matches." : "Nothing for sale."}</p></div>
-        ${others.length ? `<h4 class="pb-mk-h">Sell something else</h4><ol class="pb-mk-own">${others.map(i => `<li data-own="${i.id}"><img src="${esc(i.img)}" alt=""><span>${esc(i.name)}${(i.system?.quantity ?? 1) > 1 ? ` ×${i.system.quantity}` : ""}</span><span class="pb-mk-price">${esc(moneyText(pays(priceBronze(i.system?.price), i.flags)))}</span><button type="button" class="pb-mk-sell" data-action="sellOwn">Sell</button></li>`).join("")}</ol>` : ""}`
+        ${others.length ? `<h4 class="pb-mk-h">Sell something else</h4><ol class="pb-mk-own">${others.map(i => `<li data-own="${i.id}"><img src="${esc(i.img)}" alt=""><span>${esc(i.name)}${(i.system?.quantity ?? 1) > 1 ? ` ×${i.system.quantity}` : ""}</span><span class="pb-mk-price">${priceHTML(pays(priceBronze(i.system?.price), i.flags))}</span><button type="button" class="pb-mk-sell" data-action="sellOwn">Sell</button></li>`).join("")}</ol>` : ""}`
       return el
     }
     _replaceHTML(result, content) {
@@ -312,7 +343,7 @@ function marketClass() {
       const m = this.source, actor = this.actor
       const row = m?.rows.find(r => r.itemId === itemId)
       if (!row || !actor?.isOwner || !m.buys) return
-      const have = ownedFor([...actor.items].filter(i => SELLABLE.includes(i.type)), row, MOD)
+      const have = ownedFor([...actor.items].filter(i => sellable(i, { needPrice: false })), row, MOD)
       if (!have) return
       if (m.local) return sellOne(m, actor, have, sellFor(m, row.bronze, row.sell), itemId, row.used)
       let c = row

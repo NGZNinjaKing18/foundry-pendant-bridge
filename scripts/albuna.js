@@ -14,7 +14,7 @@
 // rates. See albuna-model.js.
 // ──────────────────────────────────────────────────────────────
 
-import { ALBUNA, FLAG, RATE_TEXT, coin, convertUpdate, isAlbuna, NOT_ALBUNA } from "./albuna-model.js"
+import { ALBUNA, FLAG, RATE_TEXT, coin, convertUpdate, isAlbuna, NOT_ALBUNA, STANDARD, wantsAlbunaDefault } from "./albuna-model.js"
 
 const MOD = "pendant-bridge"
 const ACTION = "pbAlbunaCoins"
@@ -24,7 +24,7 @@ const sheetActor = (a) => !!a && (a.type === "character" || a.type === "npc")
 export async function setAlbuna(actor, on) {
   if (!actor?.isOwner) return
   if (on) await actor.setFlag(MOD, FLAG, ALBUNA)
-  else await actor.unsetFlag(MOD, FLAG)
+  else await actor.setFlag(MOD, FLAG, STANDARD)   // kept, so the Albuna-folder default never switches it back
   ui.notifications?.info(on ? `${actor.name} now counts coins the Albuna way (${RATE_TEXT}).` : `${actor.name} uses standard coins again.`)
 }
 export async function convertAlbuna(actor) {
@@ -142,3 +142,18 @@ function wrapConverters() {
   } catch { /* no such method */ }
 }
 Hooks.once("ready", wrapConverters)
+
+// ── Albuna by default: every character / NPC in the "Chronicles of Albuna" Actors folder (or one inside it,
+//    or the folder named after the world) starts on Albuna coins. One GM browser does it; a sheet someone
+//    switched to standard coins stays standard. ──
+const folderNames = (actor) => { const f = actor?.folder; return f ? [f.name, ...(f.ancestors || []).map(a => a.name)] : [] }
+const leadGM = () => game.user?.isGM && game.users?.activeGM?.id === game.user.id
+const needsDefault = (actor) => wantsAlbunaDefault({ type: actor?.type, flag: actor?.getFlag?.(MOD, FLAG), folderNames: folderNames(actor), worldTitle: game.world?.title })
+async function albunaDefaults(actors) {
+  if (!leadGM()) return
+  for (const a of actors) { if (needsDefault(a)) await a.setFlag(MOD, FLAG, ALBUNA).catch(() => {}) }
+}
+Hooks.once("ready", () => { albunaDefaults(game.actors?.contents || []) })
+Hooks.on("createActor", (a) => { albunaDefaults([a]) })
+Hooks.on("updateActor", (a, ch) => { if (ch && "folder" in ch) albunaDefaults([a]) })
+Hooks.on("updateFolder", (f, ch) => { if (f?.type === "Actor" && ch && ("name" in ch || "folder" in ch)) albunaDefaults(game.actors?.contents || []) })

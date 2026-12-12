@@ -19,9 +19,8 @@
 
 import { MOD, MOUNT_TYPE, KINDS, SLOTS, SIZES, kindOf, tackOf, bagsOf, planMove, planEquip, planTackUp, mayRelay,
   isAnimal, animalThresholds, kindVehicleSystem, mountSystemFrom, migrateOldMount, sharesPlayer, guessKind, SRD, SRD_PACKS, fitsMount } from "./mount-model.js"
-import { marketSources, marketSource, buyFrom, showMarket, cellHTML, findHTML, applyFind, flashPurse, regionHTML, wireRegion } from "./market.js"
+import { marketSources, marketSource, buyFrom, showMarket, cellHTML, findHTML, applyFind, flashPurse, regionHTML, wireRegion, purseHTML } from "./market.js"
 import { ownedFor } from "./market-model.js"
-import { purseText } from "./albuna-model.js"
 
 const QUERY = `${MOD}.mountMove`
 const DEFAULT_IMG = `modules/${MOD}/assets/mount.svg`
@@ -313,7 +312,7 @@ function defineSheet() {
         ? '<select name="pbPayer" aria-label="Paying">' + payers.map(a => '<option value="' + a.id + '"' + (a === payer ? " selected" : "") + ">" + esc(nameOf(a)) + "</option>").join("") + "</select>"
         : "<b>" + esc(payer ? nameOf(payer) : "Nobody to pay") + "</b>"
       sec.innerHTML = '<div class="pb-market pb-mount-mk"><header class="pb-mk-head">' + pick + (src?.local ? "" : regionHTML()) +
-        '<span class="pb-mk-purse"><i class="fa-solid fa-coins" inert></i> ' + esc(payer ? purseText(payer.system?.currency || {}) : "—") + "</span>" +
+        purseHTML(payer) +
         (person ? '<button type="button" class="pb-mk-whole" data-tooltip="Everything, for ' + esc(person.name) + '"><i class="fa-solid fa-scale-balanced" inert></i> Whole market</button>' : "") + "</header>" +
         (all.length > 1 ? '<nav class="pb-mk-src" aria-label="Markets">' + all.map(x => '<a class="pb-mk-srcitem' + (x === src ? " active" : "") + '" data-pb-src="' + esc(x.id) + '"><i class="fa-solid ' + (x.local ? "fa-store" : "fa-scale-balanced") + '" inert></i> ' + esc(x.name) + "</a>").join("") + "</nav>" : "") +
         '<p class="hint">Only what a ' + esc(kl) + " can use — it goes straight onto " + esc(this.actor.name) + ".</p>" +

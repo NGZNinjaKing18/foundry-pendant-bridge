@@ -40,3 +40,14 @@ test("the switch is a per-actor flag; coin names", () => {
   assert.equal(purseText({ gp: 2, cp: 5 }), "2 gold, 5 bronze")
   assert.equal(purseText({}), "no coins")
 })
+
+import { wantsAlbunaDefault, STANDARD, ALBUNA as AL } from "../scripts/albuna-model.js"
+test("Albuna by default inside the Chronicles of Albuna folder (and folders in it)", () => {
+  assert.equal(wantsAlbunaDefault({ type: "character", flag: undefined, folderNames: ["Chronicles of Albuna"] }), true)
+  assert.equal(wantsAlbunaDefault({ type: "npc", flag: undefined, folderNames: ["Guards", "chronicles of albuna"] }), true)
+  assert.equal(wantsAlbunaDefault({ type: "npc", flag: undefined, folderNames: ["My World"], worldTitle: "My World" }), true)
+  assert.equal(wantsAlbunaDefault({ type: "character", flag: STANDARD, folderNames: ["Chronicles of Albuna"] }), false)   // switched off on purpose
+  assert.equal(wantsAlbunaDefault({ type: "character", flag: AL, folderNames: ["Chronicles of Albuna"] }), false)
+  assert.equal(wantsAlbunaDefault({ type: "character", flag: undefined, folderNames: ["Elsewhere"] }), false)
+  assert.equal(wantsAlbunaDefault({ type: "vehicle", flag: undefined, folderNames: ["Chronicles of Albuna"] }), false)
+})

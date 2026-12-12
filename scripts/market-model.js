@@ -18,11 +18,23 @@ export const PRICE_RATES = { pp: 25000, gp: 2500, ep: 1250, sp: 100, cp: 1 }
 /** dnd5e { value, denomination } → bronze (Albuna rates). */
 export const priceBronze = (p) => whole((Number(p?.value) || 0) * (PRICE_RATES[p?.denomination] || PRICE_RATES.gp))
 
+/** "18g" · "1g 4s" — short coins for small boxes. */
+export function moneyShort(bronze) {
+  const c = fromBronze(bronze)
+  const out = [c.gp && `${c.gp}g`, c.sp && `${c.sp}s`, c.cp && `${c.cp}b`].filter(Boolean)
+  return out.length ? out.join(" ") : "free"
+}
 /** "3 gold 4 silver" — 0 → "free". */
 export function moneyText(bronze) {
   const c = fromBronze(bronze)
   const out = [c.gp && `${c.gp} gold`, c.sp && `${c.sp} silver`, c.cp && `${c.cp} bronze`].filter(Boolean)
   return out.length ? out.join(" ") : "free"
+}
+
+/** Bronze → the coins to show, biggest first: [{ key: "gp"|"sp"|"cp", n }] (0 → []). */
+export function moneyCoins(bronze) {
+  const c = fromBronze(bronze)
+  return ["gp", "sp", "cp"].filter(k => c[k]).map(k => ({ key: k, n: c[k] }))
 }
 
 /**
@@ -75,6 +87,20 @@ export function ownedFor(items, row, mod = "pendant-bridge") {
   return list.find(i => i?.flags?.[mod]?.defId === row.itemId) || list.find(i => i?.name === row.name) || null
 }
 export const SELLABLE = ["weapon", "equipment", "consumable", "tool", "loot", "container"]
+/**
+ * Can this owned thing be sold? Only real items: not body parts / attacks (Unarmed Strike, claws, bites —
+ * dnd5e "natural" weapons), not siege gear, not anything worth nothing (`needPrice: false` = a market
+ * square sets the price, so a copy with no price of its own still sells there).
+ */
+export function sellable(it, { needPrice = true } = {}) {
+  if (!it || !SELLABLE.includes(it.type)) return false
+  const sys = it.system || {}
+  const kind = String(sys.type?.value ?? sys.weaponType ?? "").toLowerCase()
+  if (it.type === "weapon" && (kind === "natural" || kind === "siege")) return false
+  const id = String(sys.identifier || "").toLowerCase(), name = String(it.name || "").toLowerCase()
+  if (/^unarmed[- ]strike/.test(id) || /^unarmed strike\b/.test(name)) return false
+  return !needPrice || priceBronze(sys.price) > 0
+}
 /** Stack onto what they already carry? Consumables and loot stack; gear doesn't. */
 export const stacks = (type) => type === "consumable" || type === "loot"
 
@@ -111,7 +137,10 @@ export function filterRows(rows, q = "", cat = "") {
 // A row = { area: "<mapId>|<areaId>", day: worldDay|null, bronze, sell, used }; it holds from its day
 // on, the latest one in force wins. RealmScreen sends the region names + today's world day.
 export const normalizeRegions = (list) => (Array.isArray(list) ? list : [])
-  .filter(r => r && typeof r.ref === "string" && r.ref.includes("|") && r.name).map(r => ({ ref: r.ref, name: String(r.name) }))
+  .filter(r => r && typeof r.ref === "string" && r.ref.includes("|") && r.name)
+  .map(r => ({ ref: r.ref, name: String(r.name), path: cleanPath(r.path) }))
+/** An outline from RealmScreen ("M10 20L…Z", 100×100 box) — only path letters and numbers, or "". */
+export const cleanPath = (p) => (typeof p === "string" && p.length <= 20000 && /^[MLZ0-9 .\-]+$/.test(p) ? p : "")
 const optWhole = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : whole(v))
 /** The row in force for `ref` on `day` (null day = any time), or null. */
 export function regionRow(prices, ref, day = null) {
@@ -124,7 +153,7 @@ export function regionRow(prices, ref, day = null) {
 /** Every price an item has today: the list price first, then one per known region with a row in force. */
 export function priceChoices(prices, baseBronze, regions = [], day = null) {
   const out = [{ ref: "", name: "List price", bronze: whole(baseBronze), sell: null, used: null }]
-  for (const g of regions) { const r = regionRow(prices, g.ref, day); if (r) out.push({ ref: g.ref, name: g.name, ...r }) }
+  for (const g of regions) { const r = regionRow(prices, g.ref, day); if (r) out.push({ ref: g.ref, name: g.name, path: g.path || "", ...r }) }
   return out
 }
 /** The price to use when the shopper is in `here` ("" = not said): that region's, the only one there is,

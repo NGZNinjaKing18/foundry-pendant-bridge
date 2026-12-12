@@ -82,3 +82,31 @@ test("regional prices: the row in force, the choices, and when to ask", async ()
   assert.equal(pickChoice(ch, "m|south").bronze, 37500)        // a region without its own price → list price
   assert.equal(pickChoice(priceChoices([], 100, regions, 200), "").bronze, 100)   // one price → no question
 })
+
+import { moneyCoins } from "../scripts/market-model.js"
+test("moneyCoins: biggest first, only the coins used", () => {
+  assert.deepEqual(moneyCoins(2500 * 18 + 400 + 7), [{ key: "gp", n: 18 }, { key: "sp", n: 4 }, { key: "cp", n: 7 }])
+  assert.deepEqual(moneyCoins(1500), [{ key: "sp", n: 15 }])
+  assert.deepEqual(moneyCoins(0), [])
+})
+
+test("regions carry their outline (only clean path text) into the price choices", async () => {
+  const { normalizeRegions, priceChoices, moneyShort } = await import("../scripts/market-model.js")
+  const regs = normalizeRegions([{ ref: "m|c", name: "Central", path: "M10 10L90 10L50 90Z" }, { ref: "m|x", name: "Bad", path: "<script>" }])
+  assert.equal(regs[0].path, "M10 10L90 10L50 90Z")
+  assert.equal(regs[1].path, "")
+  const ch = priceChoices([{ area: "m|c", day: 5, bronze: 45000 }], 37500, regs, 10)
+  assert.equal(ch[1].path, "M10 10L90 10L50 90Z")
+  assert.equal(moneyShort(2500 + 400), "1g 4s")
+})
+
+test("only real items sell: no Unarmed Strike, natural weapons or worthless things", async () => {
+  const { sellable } = await import("../scripts/market-model.js")
+  const price = { value: 15, denomination: "gp" }
+  assert.equal(sellable({ type: "weapon", name: "Longsword", system: { type: { value: "martialM" }, price } }), true)
+  assert.equal(sellable({ type: "weapon", name: "Unarmed Strike", system: { type: { value: "simpleM" }, price: { value: 0 } } }), false)
+  assert.equal(sellable({ type: "weapon", name: "Unarmed Strike", system: { identifier: "unarmed-strike", price } }), false)
+  assert.equal(sellable({ type: "weapon", name: "Bite", system: { type: { value: "natural" }, price } }), false)
+  assert.equal(sellable({ type: "loot", name: "Pebble", system: { price: { value: 0, denomination: "gp" } } }), false)
+  assert.equal(sellable({ type: "feat", name: "Second Wind", system: { price } }), false)
+})
