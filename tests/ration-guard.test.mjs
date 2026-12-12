@@ -1,52 +1,88 @@
-// scripts/ration-guard-model.js — a D&D Beyond re-import leaves rations exactly as they were.
+// scripts/ration-guard-model.js — a D&D Beyond import only tops up; never removes or changes.
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { snapshotSheet, hasStuff, planRestore, isReimport } from "../scripts/ration-guard-model.js"
 
-globalThis.Hooks = { on() {}, once() {}, callAll() {} }
-globalThis.game = { user: { isGM: true } }
-globalThis.HTMLElement = class {}
-const { isRation } = await import("../scripts/rations.js")
-const { snapshotRations, planRestore, sameRations } = await import("../scripts/ration-guard-model.js")
+const it = (id, name, quantity, extra = {}) => ({ id, name, type: extra.type || "consumable", system: { quantity, ...(extra.system || {}) }, flags: extra.flags || {} })
+const sheet = (items, currency = { gp: 0 }) => ({ items, system: { currency } })
 
-const it = (id, name, quantity, extra = {}) => ({ id, name, type: "consumable", system: { quantity, ...(extra.system || {}) }, flags: extra.flags || {} })
-
-test("snapshot keeps every ration stack with its full data", () => {
-  const s = snapshotRations([it("r1", "Rations (1 day)", 4), it("x", "Rope", 1), it("r2", "Iron Rations", 2)], isRation)
-  assert.deepEqual(s.map(x => [x.id, x.qty]), [["r1", 4], ["r2", 2]])
-  assert.equal(s[0].data.name, "Rations (1 day)")
-  assert.equal(sameRations(s, snapshotRations([it("r2", "Iron Rations", 2), it("r1", "Rations", 4)], isRation)), true)
-  assert.equal(sameRations(s, snapshotRations([it("r1", "Rations", 5), it("r2", "Iron Rations", 2)], isRation)), false)
+test("snapshot keeps physical items and coins; feats and spells are the import's", () => {
+  const s = snapshotSheet(sheet([it("r", "Rations", 4), it("f", "Sneak Attack", 1, { type: "feat" })], { gp: 7 }))
+  assert.deepEqual(s.items.map(x => x.id), ["r"])
+  assert.deepEqual(s.coins, { gp: 7 })
+  assert.equal(hasStuff(s), true)
+  assert.equal(hasStuff(snapshotSheet(sheet([]))), false)
 })
 
-test("import changed quantities, removed one, added one → all put back; nothing else touched", () => {
-  const before = snapshotRations([it("r1", "Rations (1 day)", 4), it("r2", "Iron Rations", 2, { system: { container: "bag" } })], isRation)
-  const after = [it("r1", "Rations (1 day)", 10), it("new", "Rations", 5, { flags: { ddbimporter: {} } }), it("sw", "Longsword", 1)]
-  const p = planRestore(before, after, isRation)
-  assert.deepEqual(p.deletes, ["new"])
-  assert.deepEqual(p.updates, [{ _id: "r1", "system.quantity": 4 }])
-  assert.equal(p.creates.length, 1)
-  assert.equal(p.creates[0]._id, "r2")
-  assert.equal(p.creates[0].system.quantity, 2)
-  assert.equal(p.creates[0].system.container, null)          // its bag is gone → loose, not lost
-  assert.equal(p.changed, true)
+test("import removed, added, changed and re-priced → all put back", () => {
+  const before = snapshotSheet(sheet([
+    it("bag", "Backpack", 1, { type: "container" }),
+    it("r", "Rations", 2, { system: { container: "bag" } }),
+    it("sw", "Longsword", 1, { type: "weapon", system: { equipped: true } }),
+  ], { gp: 50, sp: 3 }))
+  const after = sheet([
+    it("new", "Rope", 1),
+    it("sw", "Longsword", 1, { type: "weapon", system: { equipped: false } }),
+    it("f", "Sneak Attack", 1, { type: "feat" }),
+  ], { gp: 1, sp: 0 })
+  const p = planRestore(before, after)
+  assert.deepEqual(p.deletes, [])                           // Rope is new → it stays
+  assert.deepEqual(p.creates.map(c => c._id), ["bag", "r"])
+  assert.equal(p.creates[1].system.container, "bag")        // its bag comes back with it
+  assert.equal(p.updates[0].system.equipped, true)
+  assert.deepEqual(p.coins, { gp: 50, sp: 3 })
 })
 
-test("a ration whose bag survived goes back in the bag", () => {
-  const before = snapshotRations([it("r2", "Rations", 2, { system: { container: "bag" } })], isRation)
-  const p = planRestore(before, [{ id: "bag", name: "Backpack", type: "container", system: {} }], isRation)
-  assert.equal(p.creates[0].system.container, "bag")
+const sword = (id, n = 1, extra = {}) => it(id, "Shortsword", n, { type: "weapon", flags: { ddbimporter: {} }, ...extra })
+const own = (id, n = 1) => it(id, "Shortsword", n, { type: "weapon" })
+
+test("swords are topped up to D&D Beyond's count, never duplicated or lowered", () => {
+  const before = snapshotSheet(sheet([own("a"), own("b")]))
+  const run = (news) => planRestore(before, sheet(news))     // the import replaced the old two
+  const same = run([sword("x"), sword("y")])
+  assert.deepEqual([same.deletes, same.added, same.creates.length], [["x", "y"], [], 2])
+  const more = run([sword("x"), sword("y"), sword("z")])
+  assert.deepEqual([more.deletes, more.added], [["y", "z"], [{ name: "Shortsword", qty: 1 }]])
+  const fewer = run([sword("x")])
+  assert.deepEqual([fewer.deletes, fewer.creates.length, fewer.added], [["x"], 2, []])
+  const stack = run([sword("s", 3)])                         // one stack of 3 → cut to 1
+  assert.deepEqual([stack.deletes, stack.adjust], [[], [{ _id: "s", "system.quantity": 1 }]])
 })
 
-test("nothing changed → nothing to do; no rations before → the import's rations go", () => {
-  const items = [it("r1", "Rations", 3)]
-  assert.equal(planRestore(snapshotRations(items, isRation), items, isRation).changed, false)
-  const p = planRestore([], [it("r9", "Rations", 3), it("s", "Shield", 1)], isRation)
-  assert.deepEqual(p.deletes, ["r9"])
-  assert.equal(p.updates.length + p.creates.length, 0)
+test("a stack raised in place goes to the new total; items put back aren't counted twice", () => {
+  const before = snapshotSheet(sheet([sword("a", 2)]))
+  const p = planRestore(before, sheet([sword("a", 3)]))
+  assert.deepEqual(p.adjust, [{ _id: "a", "system.quantity": 3 }])
+  const split = planRestore(before, sheet([sword("a", 2), sword("n", 2)]), { restored: new Set(["a"]) })
+  assert.deepEqual([split.deletes, split.added], [["n"], []])
 })
 
-test("the import renamed a ration (same id) → name and quantity set back", () => {
-  const before = snapshotRations([it("r1", "Rations", 3)], isRation)
-  const p = planRestore(before, [it("r1", "Trail food", 7)], isRation)
-  assert.deepEqual(p.updates, [{ _id: "r1", name: "Rations", "system.quantity": 3 }])
+test("rations are never topped up", () => {
+  const before = snapshotSheet(sheet([it("r", "Rations", 2)]))
+  const p = planRestore(before, sheet([it("n", "Rations", 10)]), { isRation: (x) => x.name === "Rations" })
+  assert.deepEqual([p.deletes, p.added, p.creates.length], [["n"], [], 1])
+})
+
+test("an extra item inside a duplicate bag moves to the sheet's own bag", () => {
+  const bag = (id) => it(id, "Backpack", 1, { type: "container" })
+  const before = snapshotSheet(sheet([bag("old")]))
+  const p = planRestore(before, sheet([bag("new"), it("t", "Torch", 1, { system: { container: "new" } })]))
+  assert.deepEqual([p.deletes, p.adjust], [["new"], [{ _id: "t", "system.container": "old" }]])
+})
+
+test("nothing changed → nothing to do", () => {
+  const a = sheet([it("r", "Rations", 3)], { gp: 2 })
+  assert.equal(planRestore(snapshotSheet(a), a).changed, false)
+})
+
+test("an import is told from ordinary play", () => {
+  const c = (n, ddb = true) => Array.from({ length: n }, (_, i) => ({ id: `i${n}${i}`, ddb }))
+  const win = (o) => ({ creates: [], deletes: [], updates: [], ...o })
+  assert.equal(isReimport(win({ actorDdb: true, creates: c(1) })), true)
+  assert.equal(isReimport(win({ actorDdb: true, coins: true })), true)
+  assert.equal(isReimport(win({ deletes: c(4), creates: c(5) })), true)      // replace
+  assert.equal(isReimport(win({ deletes: c(2) }), { flagged: true }), true)  // import split in two
+  assert.equal(isReimport(win({ creates: c(9) })), false)                    // a dropped pack
+  assert.equal(isReimport(win({ updates: c(9) })), false)                    // a long rest
+  assert.equal(isReimport(win({ coins: true })), false)
 })

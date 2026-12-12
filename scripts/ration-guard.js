@@ -1,55 +1,56 @@
-// ──────────────────────────────────────────────────────────────
-// D&D Beyond import guard — a re-import never adds, removes or changes a
-// character's rations.
+// D&D Beyond import guard — an import never removes or changes what's already
+// in a sheet's inventory or money; it only adds what D&D Beyond has more of
+// (never rations or coins).
 //
-// How: every client keeps a snapshot of the ration stacks (rations.js
-// `isRation`, full item data) of each actor it owns, refreshed whenever that
-// actor's item changes settle WITHOUT an import. When a window of changes
-// closes and it was a D&D Beyond import (item-watch-model.js `isImport`: ≥ 5
-// D&D Beyond items touched at once, or the actor's ddbimporter flags changed
-// with them), the client of the user who ran it puts the rations back from the
-// snapshot (ration-guard-model.js `planRestore`) and whispers the GMs.
-//
+// Each client that can edit a character keeps a snapshot (every physical item,
+// and the coins). Ordinary changes refresh it. When a change window
+// (item-watch.js) closes and it was a D&D Beyond import (ration-guard-model.js
+// `isReimport`), the client that ran it puts the sheet back (keeping the
+// extras) and whispers the
+// GMs. A blank sheet takes D&D Beyond's inventory and money as given.
 // ddb-importer exposes no stable public hook for "import finished", so this
-// reads the import itself through Foundry's own document hooks. Off entirely
-// when ddb-importer isn't active. A character's FIRST import (no snapshot yet,
-// or the actor made in the last minute) is left as D&D Beyond gives it.
-// ──────────────────────────────────────────────────────────────
-
+// watches the changes themselves; it does nothing when ddb-importer is off.
 import { isRation } from "./rations.js"
 import { onWindow } from "./item-watch.js"
-import { isImport, mainUser } from "./item-watch-model.js"
-import { snapshotRations, planRestore, sameRations } from "./ration-guard-model.js"
+import { mainUser } from "./item-watch-model.js"
+import { snapshotSheet, hasStuff, planRestore, isReimport } from "./ration-guard-model.js"
 
-const MOD = "pendant-bridge"
-const snaps = new Map()          // actorId → [{ id, name, qty, data }]
-const born = new Map()           // actorId → ms it was created here
+const snaps = new Map()          // actorId → { items, coins }
+const born = new Map()           // actorId → ms it was created here, blank
+const flagged = new Map()        // actorId → ms its ddbimporter flags last changed
+const putBack = new Map()        // actorId → { at, ids } of items this guard recreated
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
 
 const ddbOn = () => { try { return !!game.modules?.get("ddb-importer")?.active } catch { return false } }
 const watched = (a) => !!a && a.type !== "group" && a.type !== "vehicle" && a.type !== "pendant-bridge.mount" && !a.pack && a.isOwner
+const recent = (map, id, ms) => map.has(id) && Date.now() - map.get(id) < ms
 
-function snap(a) { if (watched(a)) snaps.set(a.id, snapshotRations(a.items, isRation)) }
+function snap(a) { if (watched(a)) snaps.set(a.id, snapshotSheet(a)) }
 
 async function restore(actor, before) {
-  const plan = planRestore(before, actor.items, isRation)
-  if (!plan.changed) return null
-  const opts = { pendantBridge: "ration-guard", render: true }
+  const last = putBack.get(actor.id)
+  const restored = last && Date.now() - last.at < 120000 ? last.ids : new Set()
+  const plan = planRestore(before, actor, { isRation, restored })
+  if (!plan.changed && !plan.added.length) return null
+  const opts = { pendantBridge: "import-guard", render: true }
   try {
     if (plan.deletes.length) await actor.deleteEmbeddedDocuments("Item", plan.deletes, opts)
-    if (plan.updates.length) await actor.updateEmbeddedDocuments("Item", plan.updates, opts)
     if (plan.creates.length) await actor.createEmbeddedDocuments("Item", plan.creates, { ...opts, keepId: true })
+    if (plan.updates.length) await actor.updateEmbeddedDocuments("Item", plan.updates, { ...opts, diff: false, recursive: false })
+    if (plan.adjust.length) await actor.updateEmbeddedDocuments("Item", plan.adjust, opts)
+    if (plan.coins) await actor.update({ "system.currency": plan.coins }, opts)
   } catch (e) {
-    console.warn("[pendant-bridge] rations guard: couldn't put rations back on", actor.name, e)
-    ui.notifications?.warn(`D&D Beyond import: couldn’t put ${actor.name}’s rations back. Check them by hand.`)
+    console.warn("[pendant-bridge] import guard: couldn't restore", actor.name, e)
+    ui.notifications?.warn(`D&D Beyond import: couldn’t put ${actor.name}’s inventory and money back. Check them by hand.`)
     return null
   }
-  const n = before.reduce((k, s) => k + s.qty, 0)
+  if (plan.creates.length) putBack.set(actor.id, { at: Date.now(), ids: new Set([...restored, ...plan.creates.map(c => c._id)]) })
+  const added = plan.added.map(a => `${esc(a.name)} ×${a.qty}`).join(", ")
   try {
     await ChatMessage.create({
-      speaker: { alias: "Rations" },
+      speaker: { alias: "D&D Beyond" },
       whisper: game.users.filter(u => u.isGM).map(u => u.id),
-      content: `<p><strong>${esc(actor.name)}</strong> was re-imported from D&amp;D Beyond. Rations kept as they were: ${n}.</p>`,
+      content: `<p><strong>${esc(actor.name)}</strong> was imported from D&amp;D Beyond. Nothing was removed or changed; rations and money kept as they were.${added ? ` Added: ${added}.` : ""}</p>`,
     })
   } catch { /* chat is a courtesy */ }
   return plan
@@ -60,15 +61,11 @@ onWindow((win) => {
   const actor = game.actors?.get(win.actorId)
   if (!watched(actor)) return
   const before = snaps.get(actor.id)
-  if (!isImport(win)) {
-    // An ordinary change (or our own restore) → the new normal.
-    const now = snapshotRations(actor.items, isRation)
-    if (!before || !sameRations(before, now)) snaps.set(actor.id, now)
-    return
-  }
+  const isIt = isReimport(win, { flagged: recent(flagged, actor.id, 120000) })
+  if (win.actorDdb) flagged.set(actor.id, Date.now())
+  // An ordinary change (or our own restore), or a sheet that was blank → the new normal.
+  if (!isIt || !hasStuff(before) || recent(born, actor.id, 60000)) { snap(actor); return }
   // An import. Only the client that ran it acts (it surely may edit the actor).
-  const fresh = born.has(actor.id) && Date.now() - born.get(actor.id) < 60000
-  if (!before || fresh) { snap(actor); return }
   if (mainUser(win) !== game.user?.id) return
   restore(actor, before).finally(() => snap(actor))
 })
@@ -77,8 +74,12 @@ Hooks.once("ready", () => {
   if (!ddbOn()) return
   for (const a of game.actors ?? []) snap(a)
 })
-Hooks.on("createActor", (a) => { born.set(a.id, Date.now()); if (ddbOn()) snap(a) })
-Hooks.on("deleteActor", (a) => { snaps.delete(a.id); born.delete(a.id) })
+Hooks.on("createActor", (a) => {
+  if (!ddbOn()) return
+  if (!hasStuff(snapshotSheet(a))) born.set(a.id, Date.now())
+  snap(a)
+})
+Hooks.on("deleteActor", (a) => { snaps.delete(a.id); born.delete(a.id); flagged.delete(a.id) })
 // An actor this user just got (ownership changed) → start watching it.
 Hooks.on("updateActor", (a, changes) => { if (changes?.ownership && ddbOn() && !snaps.has(a.id)) snap(a) })
 

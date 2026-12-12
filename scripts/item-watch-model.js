@@ -44,7 +44,7 @@ export function mainUser(win) {
   for (const c of [...win.creates, ...win.deletes, ...win.updates]) if (c.user) n.set(c.user, (n.get(c.user) || 0) + 1)
   let best = null, max = 0
   for (const [u, k] of n) if (k > max) { best = u; max = k }
-  return best
+  return best ?? win.actorUser ?? null
 }
 
 /**
@@ -68,7 +68,7 @@ export function makeWatch({ quietMs = 4000, setTimer = setTimeout, clearTimer = 
     if (change.kind === "create") w.creates.push(change)
     else if (change.kind === "delete") w.deletes.push(change)
     else if (change.kind === "update") w.updates.push(change)
-    else if (change.kind === "actor") { if (change.ddb) w.actorDdb = true; if (change.replaced) w.itemsReplaced = true }
+    else if (change.kind === "actor") { if (change.ddb) w.actorDdb = true; if (change.replaced) w.itemsReplaced = true; if (change.coins) w.coins = true; if (change.user) w.actorUser = change.user }
     clearTimer(w.timer)
     w.timer = setTimer(() => close(actorId), quietMs)
   }

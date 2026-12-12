@@ -57,7 +57,7 @@ import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver 
 import { bagSpec, bagCap, libraryDefOf, carryOverride, spacesOverride, hexLabel, itemForm, formShape, lengthAllows, typeTag, storageFor, takesLabel, fitReason, setStoreRules, storeRules, DEFAULT_STORE_RULES, ITEM_GROUPS, STORE_CLASSES, CLASS_TAKES } from "./ah-carry-model.js"   // Anti-Hammer: what kind of bag a container is + carry settings from the RealmScreen library item
 import { importCoreItems, importCoreFeats } from "./realm-items.js"   // RealmScreen items: green d20 mark on linked items + importing dnd5e's mundane items
 import { setMarketSender, marketsSet, openMarket, closeMarket } from "./market.js"   // RealmScreen local markets: pop-up shop, Buy/Sell in Albuna coins, money readout
-import {} from "./ration-guard.js"   // a D&D Beyond re-import never changes rations
+import {} from "./ration-guard.js"   // a D&D Beyond import keeps inventory + money
 import { setBestMomentSender, bestMomentGrant, bestMomentClear } from "./best-moment.js"   // Best Moment winner: gold glow + advantage on the first d20
 import { setSessionOverSender, setSessionOver, sessionOverAnswer } from "./session-over.js"   // Session Over window (GM + read-only players)
 import { setMainMenu, showMainMenu, closeMainMenu, previewMainMenu, menuMusicStatus } from "./main-menu.js"   // the screen after logging in (world setting mainMenu); RealmScreen builds it

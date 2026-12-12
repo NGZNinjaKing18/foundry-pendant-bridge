@@ -57,7 +57,8 @@ Hooks.on("deleteItem", (item, options, userId) => {
 Hooks.on("updateActor", (actor, changes, _options, userId) => {
   const ddb = !!(changes?.flags && (changes.flags.ddbimporter || changes.flags["ddb-importer"]))
   const replaced = Array.isArray(changes?.items)
-  if (ddb || replaced) watch.record(actor.id, { kind: "actor", user: userId, ddb, replaced })
+  const coins = foundry.utils.hasProperty(changes ?? {}, "system.currency")
+  if (ddb || replaced || coins) watch.record(actor.id, { kind: "actor", user: userId, ddb, replaced, coins })
 })
 
 function prime() {
