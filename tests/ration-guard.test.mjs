@@ -57,6 +57,19 @@ test("a stack raised in place goes to the new total; items put back aren't count
   assert.deepEqual([split.deletes, split.added], [["n"], []])
 })
 
+test("a used-up item stays used up; only an increase on Beyond adds", () => {
+  const potion = (id, n) => it(id, "Potion of Healing", n, { flags: { ddbimporter: {} } })
+  const run = (have, beyond, last) => planRestore(snapshotSheet(sheet(have ? [potion("a", have)] : [it("r", "Rope", 1)])), sheet([potion("n", beyond)]), { last })
+  const had2 = [["potion of healing", 2]]
+  assert.deepEqual(run(1, 2, had2).added, [])                          // drank one, Beyond unchanged
+  assert.deepEqual(run(0, 2, had2).deletes, ["n"])                     // drank both
+  assert.deepEqual(run(1, 3, had2).added, [{ name: "Potion of Healing", qty: 1 }])   // bought one
+  assert.deepEqual(run(3, 3, had2).added, [])                          // already added by hand
+  assert.deepEqual(run(0, 2, []).added.length, 1)                      // never on Beyond before
+  assert.deepEqual(run(1, 2, null).added.length, 1)                    // first import: no memory yet
+  assert.deepEqual(run(1, 3, had2).counts, [["potion of healing", 3]])
+})
+
 test("rations are never topped up", () => {
   const before = snapshotSheet(sheet([it("r", "Rations", 2)]))
   const p = planRestore(before, sheet([it("n", "Rations", 10)]), { isRation: (x) => x.name === "Rations" })

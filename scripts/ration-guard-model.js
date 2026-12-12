@@ -5,7 +5,9 @@
 // bookkeeping; importing from D&D Beyond onto a sheet that already has stuff
 // never lowers or changes them, it only tops up: counted by name, if D&D
 // Beyond has 3 shortswords and the sheet had 2, one is added; if it has 1 or
-// 2, nothing is. Rations and coins are never added either. Before: a snapshot
+// 2, nothing is. Rations and coins are never added either. What Beyond listed
+// at the last import is remembered (`counts`), and only an increase since then
+// adds anything, so a potion drunk at the table doesn't come back. Before: a snapshot
 // of every physical item (full data) and the coins. After the import has
 // settled: the plan that puts the sheet back, plus the extras. Feats, spells,
 // classes etc. are the import's.
@@ -45,11 +47,12 @@ const nameKey = (it) => String(it?.name || "").trim().replace(/\s+/g, " ").toLow
  * has more of. Given the actor now:
  * → { deletes: [id], creates: [data], updates: [{ _id, name, img, system, flags }],
  *     adjust: [{ _id, "system.quantity"?, "system.container"? }], coins | null,
- *     added: [{ name, qty }], changed }
+ *     added: [{ name, qty }], counts: [[name, qty]] | null, changed }
  * `updates` replace those fields whole (apply with recursive:false), then `adjust`.
  * `restored` = ids this guard just put back (not D&D Beyond's count).
+ * `last` = the `counts` of the previous import, null if there wasn't one.
  */
-export function planRestore(before, actor, { isRation = () => false, restored = new Set() } = {}) {
+export function planRestore(before, actor, { isRation = () => false, restored = new Set(), last = null } = {}) {
   const was = new Map(before.items.map(s => [s.id, s.data]))
   const byId = new Map()
   for (const it of (actor?.items || [])) { const id = idOf(it); if (id && (PHYSICAL.has(it.type) || was.has(id))) byId.set(id, it) }
@@ -69,8 +72,10 @@ export function planRestore(before, actor, { isRation = () => false, restored = 
   const deletes = [], creates = [], updates = [], adjust = [], added = []
   const kept = new Map()     // new item id → { qty } it stays with
   const bump = new Map()     // old item id → extra quantity (D&D Beyond raised a stack in place)
+  const then = last && new Map(last)
   for (const [k, total] of got) {
     let extra = total - (had.get(k) || 0)
+    if (then) extra = Math.min(extra, total - (then.get(k) || 0))
     const news = fresh.get(k) || []
     if (extra <= 0 || (news[0] && isRation(news[0]))) continue
     const old = [...was].find(([, d]) => nameKey(d) === k)
@@ -110,7 +115,15 @@ export function planRestore(before, actor, { isRation = () => false, restored = 
   }
 
   const coins = before.coins && stable(before.coins) !== stable(actor?.system?.currency ?? null) ? before.coins : null
-  return { deletes, creates, updates, adjust, coins, added, changed: !!(deletes.length || creates.length || updates.length || adjust.length || coins) }
+  const counts = got.size ? [...got] : null
+  return { deletes, creates, updates, adjust, coins, added, counts, changed: !!(deletes.length || creates.length || updates.length || adjust.length || coins) }
+}
+
+/** `counts` for a blank sheet that took D&D Beyond's inventory as given. */
+export function beyondCounts(actor) {
+  const n = new Map()
+  for (const it of (actor?.items || [])) if (PHYSICAL.has(it.type) && isDdbItem(it)) n.set(nameKey(it), (n.get(nameKey(it)) || 0) + qtyOf(it))
+  return n.size ? [...n] : null
 }
 
 /**
