@@ -164,7 +164,7 @@ const AH = {
     if (cfg.costMode === "count") s = 1
     else if (cfg.costMode === "size") { const code = it?.system?.size || "med"; s = (cfg.sizeSpaces[code] ?? 1) * qty }
     else { const per = cfg.weightPerSpace > 0 ? cfg.weightPerSpace : 1; s = (this.itemWeight(it) * qty) / per }
-    if (cfg.costMode !== "count" && cfg.formSizes !== false) s = Math.max(s, ahFormOf(it).min * qty)
+    if (cfg.costMode !== "count" && cfg.formSizes !== false) s = Math.max(s, ahFormOf(it).min)   // a stack lies together: 8 javelins are not 8 swords (starting kits must fit on the person)
     if (cfg.roundEachItem) s = Math.ceil(s)
     s = Math.max(Number(cfg.minPerItem) || 0, s)
     return Math.round(s * 100) / 100
@@ -5721,6 +5721,33 @@ function ahApplyAutoPackSep(ctx) {
   want.forEach((target, itemId) => { const it = ctx.actor.items.get(itemId); if (it && it.system) { const cur = it.system.container || null; if (cur !== target && (target == null || (ctx.binById && ctx.binById["it:" + target]))) changes.push({ _id: itemId, "system.container": target }) } })
   if (changes.length) Promise.resolve(ctx.actor.updateEmbeddedDocuments("Item", changes)).catch(e => console.warn("[pendant-bridge] AH tidy container batch failed", e))
 }
+/** AUTO-PLACE (2026-12-12, user: "auto place, but players can fit more if they sort it themselves"). Items
+ *  that just arrived (flag newPack, set in preCreateItem) go into the first bag with room, the most particular
+ *  bag first (a quiver before the pack), biggest first. Only these items: nothing already packed moves. It is a
+ *  plain first-fit, so a player arranging by hand can fit more. What doesn't fit stays "not packed". The mark is
+ *  cleared either way, so an item the player takes out later is never pushed back in. */
+function ahAutoPlaceNew(ctx) {
+  const fresh = new Set()
+  for (const it of ctx.actor.items) { try { if (it.getFlag(MOD, "newPack")) fresh.add(it.id) } catch {} }
+  if (!fresh.size) return
+  const bins = ctx.bins.filter(b => b.zone !== "storage")
+  const units = ctx.units.filter(u => fresh.has(u.itemId) && !ctx.placed.has(u.uid) && ahCanBag(ctx, u.uid))
+    .sort((a, b) => ((b.shape ? b.shape.length : 1) - (a.shape ? a.shape.length : 1)) || String(a.uid).localeCompare(String(b.uid)))
+  const free = (b) => b.cap - ahSepUnitsIn(ctx, b.binId).reduce((n, x) => n + (Number(x.spaces) || 1), 0)
+  const bind = ahBinding(ctx), target = new Map()
+  for (const u of units) {
+    const cands = bins.filter(b => ahFitsCont(ctx, u.itemId, b)).sort((a, b) => (ahBinRank(a) - ahBinRank(b)) || (free(b) - free(a)))
+    for (const b of cands) {
+      if (!ahSepBinAccepts(ctx, b, u.uid)) continue
+      ctx.placed.set(u.uid, { bin: b.binId })
+      if (bind && b.binId.slice(0, 3) === "it:") target.set(u.itemId, b.binId.slice(3))
+      break
+    }
+  }
+  ahPersistPlace(ctx)
+  const changes = [...fresh].map(id => { const c = { _id: id, ["flags." + MOD + ".-=newPack"]: null }; if (target.has(id)) c["system.container"] = target.get(id); return c })
+  Promise.resolve(ctx.actor.updateEmbeddedDocuments("Item", changes)).catch(e => console.warn("[pendant-bridge] AH auto-place failed", e))
+}
 /** Keyboard stow (separate): assign the unit to the first fitting bin. Returns true on success. */
 function ahStowSep(ctx, uid) {
   const u = ctx.unitById[uid]; if (!u) return false
@@ -7512,6 +7539,7 @@ function ahBuildPanel(actor, opts = {}) {
   let savedPlace = {}; try { savedPlace = actor.getFlag(MOD, ctx.separate ? "ahPlaceSep" : "ahPlace") || {} } catch {}
   ctx.placed = ctx.separate ? ahBuildSepPlaced(ctx) : ahBuildPlaced(actor, ctx.unitById, vc.set)   // worn items have no unit → never packed
   { const drop = []; ctx.placed.forEach((p, id) => { const b = p && ctx.binById && ctx.binById[p.bin]; if (!(b && b.zone === "storage") && !ahCanBag(ctx, id)) drop.push(id) }); for (const id of drop) ctx.placed.delete(id) }   // worn-only gear can't stay packed (but a chest may hold armour — keep storage placements)
+  if (ctx.separate && ctx.canArrange && ahIsWriteAuthority(actor)) ahAutoPlaceNew(ctx)
   // self-heal: if the live placements differ from the stored flag (worn-only gear removed, a bin
   // disappeared, or orphaned bundle uids after a quantity drop / item delete), persist the pruned
   // set so stale keys can't accumulate or silently revive when a uid reappears. Owner only.
@@ -7586,7 +7614,7 @@ function ahBuildPanel(actor, opts = {}) {
   bodyZone.appendChild(bodySec.sec)
   const dollEl = document.createElement("div"); dollEl.className = "ah-doll"; ctx.dollEl = dollEl; bodyZone.appendChild(dollEl)
 
-  // BAG — header carries the spaces readout + Tidy + (separate) Add; content below
+  // BAG — header carries the spaces readout + (GM) Add; content below
   const bagMetaTxt = bagCapacity > 0
     ? (v2 ? (ahFmt(packedSpaces) + " / " + ahFmt(bagCapacity) + " packed" + (looseSpaces > 0 ? " · " + ahFmt(looseSpaces) + " loose" : "")) : (ahFmt(nonWornSpaces) + " / " + ahFmt(bagCapacity)))
     : "no storage"   // keep it short so the band stays as narrow as the grids
@@ -7601,11 +7629,7 @@ function ahBuildPanel(actor, opts = {}) {
     bagSec.ctl.appendChild(bind)
   }
   if (ctx.canArrange) {
-    if (bagCapacity > 0) {
-      const tidy = document.createElement("button"); tidy.type = "button"; tidy.className = "ah-act"; tidy.innerHTML = ahIcon("spark") + " Tidy"; tidy.title = "Auto-pack your loose items into the bag"
-      tidy.addEventListener("click", (e) => { e.stopPropagation(); if (v2) _ahV2Toast = { key: ahActorKey(actor), looseBefore: looseBagN, t: Date.now() }; if (ctx.separate) { ahApplyAutoPackSep(ctx) } else { ctx.placed = ahAutoPack(ctx); ahSavePlace(ctx.actor, ahPlaceObj(ctx)) } })   // setFlag/updateItem re-renders the whole panel with consistent counts
-      bagSec.ctl.appendChild(tidy)
-    }
+    // (2026-12-12) no Tidy button: the user removed auto-sorting of the bags; players pack by hand
     if (!ctx.mount && isGM) {   // a Mount's bags come from its tack (Tack spots above), not the Add menu; made-up bags are GM-only
     const add = document.createElement("button"); add.type = "button"; add.className = "ah-ghostbtn"; add.innerHTML = ahIcon("plus") + " Add"; add.title = "Add a belt, backpack, pouch…"
     add.addEventListener("click", (e) => { e.stopPropagation(); if (v2) { const r = e.currentTarget.getBoundingClientRect(); ahV2AddMenu(ctx, r.left, r.bottom); return } ahOpenGearMenu(actor, bagSec.ctl, add) })
@@ -8136,6 +8160,9 @@ Hooks.once("ready", () => {
   // so the stored value every surface reads stays correct. (ahRecomputeActor is
   // itself GM-gated, so these hooks are harmless no-ops on players' clients.)
   const itemActor = (it) => (it?.parent?.documentName === "Actor" ? it.parent : null)
+  // a NEW item on an actor (bought, handed over, a starting kit) is marked so the sheet puts it in a bag
+  // with room the next time it draws (ahAutoPlaceNew). Set before the item saves, so no extra update.
+  Hooks.on("preCreateItem", (it) => { try { if (it?.parent?.documentName === "Actor" && AH.counted(it, AH.cfg())) it.updateSource({ ["flags." + MOD + ".newPack"]: true }) } catch {} })
   Hooks.on("createItem", (it) => { const a = itemActor(it); if (a) ahRecomputeActor(a) })
   Hooks.on("updateItem", (it) => { const a = itemActor(it); if (a) ahRecomputeActor(a) })
   Hooks.on("deleteItem", (it) => { const a = itemActor(it); if (a) ahRecomputeActor(a) })

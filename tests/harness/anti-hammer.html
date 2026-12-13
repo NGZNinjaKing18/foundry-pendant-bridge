@@ -240,6 +240,7 @@ window.PIXI = { Container: class { addChild(c) { return c } }, Graphics: class {
 const CROWN = "foundry-pendant-bridge/tests/harness/crown-band-s.png"   // a Foundry-style path (from the served root)
 const PORTRAIT = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 150"><defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b4a5e"/><stop offset="1" stop-color="#1c2330"/></linearGradient></defs><rect width="150" height="150" fill="url(#b)"/><path d="M20 150 C24 118 50 108 75 108 C100 108 126 118 130 150 Z" fill="#4a2f45"/><rect x="66" y="92" width="18" height="20" fill="#c99b7e"/><path d="M44 66 C42 30 108 30 106 66 C108 90 92 104 75 104 C58 104 42 90 44 66 Z" fill="#dbb092"/><path d="M40 70 C30 30 60 18 76 20 C98 18 124 34 110 72 C108 52 100 40 76 40 C54 40 44 52 40 70 Z" fill="#2a1d1a"/><path d="M40 70 C36 96 40 120 30 134 C44 128 46 104 46 80 Z M110 72 C114 96 110 120 120 134 C106 128 104 104 104 80 Z" fill="#2a1d1a"/><ellipse cx="62" cy="70" rx="3" ry="2" fill="#2b2b2b"/><ellipse cx="88" cy="70" rx="3" ry="2" fill="#2b2b2b"/><path d="M68 90 Q75 94 82 90" stroke="#9c6250" stroke-width="2" fill="none"/></svg>')
 const it = (name, type, sys = {}, extra = {}) => ({ name, type, system: { quantity: 1, weight: { value: 1, units: "lb" }, equipped: false, ...sys }, ...extra })
+const itNew = (name, type, sys = {}) => it(name, type, sys, { flags: { "pendant-bridge": { newPack: true } } })   // just arrived: the sheet auto-places it
 const CAST = {
   thorn: { _id: "thorn0000000001", name: "Thorn Ashvale", img: PORTRAIT, system: { abilities: { str: { value: 14 } }, details: { gender: "male", race: "Human Fighter" } }, items: [
     it("Longsword", "weapon", { weight: { value: 3 }, equipped: true, type: { value: "martialM" } }),
@@ -259,6 +260,23 @@ const CAST = {
     it("Bedroll", "loot", { weight: { value: 7 } }),
     it("Lantern, Hooded", "tool", { weight: { value: 2 } }),
     it("Holy Symbol", "equipment", { weight: { value: 1 } }),
+  ] },
+  // The heaviest class starting kit (2024 Fighter, option A: Chain Mail, Greatsword, Flail, 8 Javelins, Dungeoneer's Pack).
+  // RULE (user, 2026-12-12): every starting kit fits on the person, no overflow.
+  kit: { _id: "kitfighter00001", name: "Starting kit: Fighter", system: { abilities: { str: { value: 15 } }, details: { gender: "male", race: "Human Fighter" } }, items: [
+    itNew("Chain Mail", "equipment", { weight: { value: 55 }, equipped: true, type: { value: "heavy" } }),
+    itNew("Greatsword", "weapon", { weight: { value: 6 }, equipped: true, type: { value: "martialM" }, properties: ["two", "hvy"] }),
+    itNew("Flail", "weapon", { weight: { value: 2 }, type: { value: "martialM" } }),
+    itNew("Javelin", "weapon", { weight: { value: 2 }, quantity: 8, type: { value: "simpleM" }, properties: ["thr"] }),
+    itNew("Backpack", "container", { weight: { value: 5 } }),
+    itNew("Caltrops", "consumable", { quantity: 20, weight: { value: 0.1 }, type: { value: "trinket" } }),
+    itNew("Crowbar", "loot", { weight: { value: 5 } }),
+    itNew("Oil", "consumable", { quantity: 10, weight: { value: 1 } }),
+    itNew("Rations", "consumable", { quantity: 10, weight: { value: 2 }, type: { value: "food" } }),
+    itNew("Rope", "loot", { weight: { value: 5 } }),
+    itNew("Tinderbox", "tool", { weight: { value: 1 } }),
+    itNew("Torch", "consumable", { quantity: 10, weight: { value: 1 } }),
+    itNew("Waterskin", "consumable", { weight: { value: 5 } }),
   ] },
   mira: { _id: "mira00000000001", name: "Mira Reed", system: { abilities: { str: { value: 17 } }, details: { gender: "female", race: "Half-Orc Barbarian" } }, items: [
     it("Greataxe", "weapon", { weight: { value: 7 }, equipped: true, type: { value: "martialM" }, properties: ["two", "hvy"] }),
