@@ -244,7 +244,7 @@ function regionBoxes(r) {
   const shown = r.here ? regs.filter(c => c.ref === r.here) : regs
   if (!shown.length) return ""
   const tip = (c) => `${c.name}: ${moneyText(c.bronze)}${c.sell != null ? ` · sells for ${moneyText(c.sell)}` : ""}${c.used != null ? ` · used ${moneyText(c.used)}` : ""}`
-  return `<span class="pb-mk-regions">${shown.map(c => `<span class="pb-mk-regbox${r.here ? " is-on" : ""}" data-tooltip="${esc(tip(c))}">${c.path ? `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="${esc(c.path)}" fill-rule="evenodd"/></svg>` : ""}<b>${moneyCoins(c.bronze).map(x => `<span class="pb-coin-${x.key}">${x.n}${x.key === "cp" ? "b" : x.key[0]}</span>`).join("") || "free"}</b></span>`).join("")}</span>`
+  return `<span class="pb-mk-regions">${shown.map(c => `<span class="pb-mk-regbox${r.here ? " is-on" : ""}" data-tooltip="${esc(tip(c))}">${c.path ? `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="${esc(c.path)}" fill-rule="evenodd"/></svg>` : ""}<b>${moneyCoins(c.bronze).map(x => `<span class="pb-coin pb-coin-${x.key}">${coinPic(x.key)}${x.n}</span>`).join("") || "free"}</b></span>`).join("")}</span>`
 }
 /** One square (the user's sketch): picture + marks, title, price, Buy | Sell. Shared with the mount's Market tab. */
 export function cellHTML(r, { buy = true, sell = null, sellTip = "", extra = "", actions = true } = {}) {

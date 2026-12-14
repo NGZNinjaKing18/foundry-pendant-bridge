@@ -81,12 +81,19 @@
 
 /* region boxes — as on RealmScreen's Items page: the region's outline with its price on a faint plate */
 .pb-market .pb-mk-regions { position: absolute; top: 4px; left: 4px; display: flex; flex-direction: column; gap: 3px; }
-.pb-market .pb-mk-regbox { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 4px;
-  border: 1px solid var(--color-border, rgba(255,255,255,.2)); background: color-mix(in srgb, var(--color-cool-5, #111) 85%, transparent); }
-.pb-market .pb-mk-regbox svg { position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); }
-.pb-market .pb-mk-regbox path { fill: color-mix(in srgb, var(--color-text-primary, #eee) 10%, transparent); stroke: var(--color-text-secondary, #aaa); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
-.pb-market .pb-mk-regbox b { position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 3px; border-radius: 3px;
-  background: color-mix(in srgb, var(--color-cool-5, #111) 55%, transparent); backdrop-filter: blur(1.5px);
-  font-size: 10.5px; font-weight: 700; line-height: 1.15; white-space: nowrap; }
-.pb-market .pb-mk-regbox.is-on { border-color: var(--color-warm-2, #c9593f); }
-.pb-market .pb-mk-regbox.is-on path { stroke: var(--color-warm-2, #c9593f); }
+/* the outline fills the box and reads at a glance; the price sits on a plate along the bottom, one line per
+   coin with the same coin pictures as the price row under the picture (no "g / s / b" letters) */
+.pb-market .pb-mk-regbox { position: relative; display: flex; flex-direction: column; min-width: 46px;
+  border-radius: 4px; overflow: hidden; border: 1px solid var(--color-border, rgba(255,255,255,.2));
+  background: color-mix(in srgb, var(--color-cool-5, #111) 88%, transparent); box-shadow: 0 1px 3px rgba(0,0,0,.45); }
+.pb-market .pb-mk-regbox svg { display: block; width: 100%; height: 30px; padding: 3px 5px 2px; box-sizing: border-box; }   /* no outline → just the price plate */
+.pb-market .pb-mk-regbox path { fill: color-mix(in srgb, var(--color-text-primary, #eee) 16%, transparent); stroke: var(--color-text-primary, #ddd); stroke-width: 1.2; stroke-opacity: .75; vector-effect: non-scaling-stroke; }
+.pb-market .pb-mk-regbox b { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 2px 4px;
+  background: color-mix(in srgb, var(--color-cool-5, #111) 80%, transparent);
+  font-size: 10.5px; font-weight: 700; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pb-market .pb-mk-regbox .pb-coin { gap: 3px; }
+.pb-market .pb-mk-regbox svg + b { border-top: 1px solid var(--color-border, rgba(255,255,255,.15)); }
+.pb-market .pb-mk-regbox .pb-coin-pic { width: 11px; height: 11px; }
+.pb-market .pb-mk-regbox .pb-coin-dot { width: 7px; height: 7px; }
+.pb-market .pb-mk-regbox.is-on { border-color: var(--color-warm-2, #c9593f); box-shadow: 0 0 0 1px var(--color-warm-2, #c9593f), 0 1px 3px rgba(0,0,0,.45); }
+.pb-market .pb-mk-regbox.is-on path { stroke: var(--color-warm-2, #c9593f); stroke-opacity: 1; fill: color-mix(in srgb, var(--color-warm-2, #c9593f) 22%, transparent); }
