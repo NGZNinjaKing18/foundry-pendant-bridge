@@ -503,3 +503,52 @@ Hooks.on("renderHotbar", () => paintPurse())
 
 globalThis.PendantBridgeMarket = { show: showMarket, list: openMarketList }
 export { normalizeMarket }
+
+// ── the player site (site-sync.js, 2026-12-14) ─────────────────────────────────────────────
+// The same markets a player can shop in here, as data for the site, and an order from the site carried out with
+// the same rules (price, stock, money, stacking) but no pop-ups: the GM's client does it while nobody is asking.
+const SITE_CAT = { weapons: "weapons", armor: "armour", clothing: "clothes", gear: "gear", tools: "tools", containers: "containers", valuables: "trade", materials: "trade" }
+function siteCat(cat, d) {
+  const sub = String(d?.system?.type?.value || "").toLowerCase()
+  if (d?.type === "consumable") return sub === "ammo" ? "ammo" : sub === "food" ? "food" : "potions"
+  return SITE_CAT[cat] || (d?.type === "weapon" ? "weapons" : d?.type === "container" ? "containers" : d?.type === "tool" ? "tools" : "gear")
+}
+export function siteMarkets() {
+  return marketSources().map(src => ({
+    id: src.id, name: src.name || "Market", area: src.area || "", local: !!src.local, buys: !!src.buys,
+    sellRate: Number.isFinite(Number(src.sellRate)) ? Number(src.sellRate) : GENERAL_SELL_RATE,
+    rows: (src.rows || []).filter(r => !r.ask).slice(0, 2000).map(r => {
+      const d = src.data(r.itemId) || {}
+      return { itemId: r.itemId, name: r.name, img: r.img || d.img || "", bronze: r.bronze, stock: r.stock ?? null, type: d.type || "loot",
+        lb: Number(d.system?.weight?.value ?? d.system?.weight) || 0, cat: siteCat(r.cat, d), props: Array.isArray(d.system?.properties) ? d.system.properties.slice(0, 12) : [] }
+    }),
+  }))
+}
+/** One site order: { type: "buy", market, item: <row itemId> } | { type: "sell", market, item: <actor item id> }.
+ *  → null when done, else why not. */
+export async function siteDeal(actor, op) {
+  const src = marketSources().find(s => s.id === op.market)
+  if (!src) return "that market isn't open any more"
+  if (op.type === "buy") {
+    const row = src.rows.find(r => r.itemId === op.item)
+    if (!row) return "that market doesn't sell it any more"
+    if (row.ask) return "the GM sets that price in Foundry"
+    const r = await buyFrom(src, op.item, actor)
+    return r === "ok" ? null : r === "poor" ? "not enough coin" : r === "out" ? "sold out" : "couldn't buy it"
+  }
+  if (op.type === "sell") {
+    if (!src.buys) return "that market doesn't buy"
+    const it = actor.items.get(op.item)
+    if (!it) return "that item isn't there any more"
+    if (!sellable(it)) return "that can't be sold"
+    const amount = src.local ? sellFor(src, priceBronze(it.system?.price)) : sellBronze(src, priceBronze(it.system?.price), it.flags?.[MOD]?.sell)
+    if (!amount) return "nobody pays for that"
+    const q = it.system?.quantity ?? 1
+    if (q > 1) await it.update({ "system.quantity": q - 1 }); else await it.delete()
+    const next = receive(actor.system?.currency, amount)
+    await actor.update({ "system.currency.gp": next.gp, "system.currency.sp": next.sp, "system.currency.cp": next.cp })
+    if (src.local) tellDeal({ kind: "sell", marketId: src.id, itemId: "", name: it.name, actor: actor.name, bronze: amount })
+    return null
+  }
+  return "unknown order"
+}

@@ -5,14 +5,16 @@
 // current whenever Foundry is up with a GM logged in: everything is sent on load, then each character again a
 // few seconds after it changes. Set up under Module Settings › "Player site" (GM only).
 //
+// Moves players make on the site (the site queue) are taken every 30 s and applied with the Anti-Hammer's own rules.
 // The key never reaches players: it is a per-user setting (Foundry 13+; per-browser before that), set by the GM.
 import { sheetFrom, invFrom } from "./site-sync-model.js"
+import { siteMarkets, siteDeal } from "./market.js"
 
 const MOD = "pendant-bridge"
 const WAIT = 3000          // after a change, before sending (one send for a burst of edits)
 const RETRY = 60_000
 
-let ahParts = null, resolveImg = (p) => p
+let ahParts = null, applyMove = null, resolveImg = (p) => p
 const dirty = new Set()
 let timer = null, lastError = "", lastOk = 0
 
@@ -71,6 +73,36 @@ function mark(actor, wait = WAIT) {
   dirty.add(actor.id)
   if (!timer) timer = setTimeout(flush, wait)
 }
+// ── moves players made on the site: take them, apply them, report back (every 30 s while this client sends) ──
+const TAKE_EVERY = 30_000
+let taking = false
+async function takeOps() {
+  if (!ready() || !isSender() || taking || !applyMove) return
+  taking = true
+  try {
+    const { ops = [] } = await post("/api/foundry/ops")
+    const done = [], failed = []
+    for (const op of ops) {
+      const a = game.actors.get(op.actor)
+      if (!a) { failed.push({ id: op.id, why: "that character isn't in this world" }); continue }
+      // Last change wins: if Foundry moved this item after the player did, Foundry's place stays.
+      if (op.from != null) {
+        const here = (snapshot(a).inv?.items || []).find(x => x.id === op.item)
+        const now = here ? here.at || "" : null, modified = Number(a._stats?.modifiedTime) || 0
+        if (now != null && now !== (op.from || "") && now !== (op.to || "") && modified > op.at) { failed.push({ id: op.id, why: "it was moved in Foundry since" }); mark(a, 500); continue }
+      }
+      try { const why = op.type === "buy" || op.type === "sell" ? await siteDeal(a, op) : await applyMove(a, op); if (why) failed.push({ id: op.id, why }); else done.push(op.id) }
+      catch (e) { failed.push({ id: op.id, why: String(e?.message || e) }) }
+      mark(a, 1500)
+    }
+    if (done.length || failed.length) await post("/api/foundry/ops/done", { done, failed })
+  } catch (e) { console.warn("[pendant-bridge] taking site moves failed:", e?.message || e) }
+  finally { taking = false }
+}
+// the markets players can shop in (General + the GM's open local market) → the site's Market tab
+let marketsT = null
+async function sendMarkets() { marketsT = null; if (!ready() || !isSender()) return; try { await post("/api/foundry/markets", { markets: siteMarkets() }) } catch (e) { console.warn("[pendant-bridge] sending markets to the site failed:", e?.message || e) } }
+const marketsSoon = () => { if (!marketsT) marketsT = setTimeout(sendMarkets, 2000) }
 const sendAll = () => { for (const a of game.actors) if (isPC(a)) dirty.add(a.id); if (timer) clearTimeout(timer); timer = setTimeout(flush, 500) }
 
 function menuClass() {
@@ -102,7 +134,7 @@ function menuClass() {
       const d = data.object || {}
       await game.settings.set(MOD, "siteUrl", String(d.url || "").trim())
       await game.settings.set(MOD, "siteKey", String(d.key || "").trim())
-      if (ready()) sendAll()
+      if (ready()) { sendAll(); takeOps(); marketsSoon() }
     }
     static async #test() {
       const f = this.element, u = f.querySelector("#pb-site-url")?.value.trim().replace(/\/+$/, ""), k = f.querySelector("#pb-site-key")?.value.trim()
@@ -117,6 +149,7 @@ function menuClass() {
 
 export function installSiteSync(helpers = {}) {
   ahParts = helpers.ahParts || null
+  applyMove = helpers.applyMove || null
   if (helpers.resolveImg) resolveImg = helpers.resolveImg
   Hooks.once("init", () => {
     game.settings.register(MOD, "siteUrl", { scope: "world", config: false, type: String, default: "" })
@@ -124,7 +157,9 @@ export function installSiteSync(helpers = {}) {
     const type = menuClass()
     if (type) game.settings.registerMenu(MOD, "siteSyncMenu", { name: "Player site", label: "Set up", hint: "Send player characters' sheets and inventories to the player site.", icon: "fa-solid fa-globe", type, restricted: true })
   })
-  Hooks.once("ready", () => { if (ready() && isSender()) sendAll() })
+  Hooks.once("ready", () => { if (ready() && isSender()) { sendAll(); takeOps(); marketsSoon() } setInterval(takeOps, TAKE_EVERY); setInterval(marketsSoon, 15 * 60_000) })
+  Hooks.on("updateSetting", (st) => { if (/^pendant-bridge\.(openMarket|markets|marketRegion)$/.test(st?.key || "")) marketsSoon() })
+  for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, (doc) => { if (!doc?.parent) marketsSoon() })   // the item library is the General market
   Hooks.on("updateActor", (a) => mark(a))
   for (const h of ["createItem", "updateItem", "deleteItem", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) {
     Hooks.on(h, (doc) => { const a = doc?.parent; if (a?.documentName === "Actor") mark(a) })

@@ -7494,8 +7494,48 @@ function ahSiteParts(actor) {
   ctx.separate = ctx.bins.length > 0
   if (ctx.separate && ahBinding(ctx)) ctx.units = ctx.units.filter(u => !ahInUnmanagedContainer(ctx, u.itemId))
   ctx.placed = ctx.separate ? ahBuildSepPlaced(ctx) : new Map()
-  return { items, metaById, worn: ctx.worn, back: ctx.back, bins: ctx.bins.map(b => ({ binId: b.binId, label: b.label, kind: b.kind, cap: b.cap, types: b.types, zone: b.zone, location: b.location || "" })), placed: ctx.placed, units: ctx.units }
+  return { items, metaById, worn: ctx.worn, back: ctx.back, bins: ctx.bins.map(b => ({ binId: b.binId, label: b.label, kind: b.kind, cap: b.cap, types: b.types, zone: b.zone, location: b.location || "" })), placed: ctx.placed, units: ctx.units, ctx }
 }
+/** (2026-12-14) Apply one move a player made on the site (site-sync.js reads them from the site's queue).
+ *  `op.to` = "slot:<site spot>" | "bag:<bin id>" | "" (carried loose). Uses the same equip / pack writes as the
+ *  sheet and the antihammer.* commands, with the same rules (what the body spot takes, what the bag takes).
+ *  Returns null when done, else why not (the player sees it on the site). */
+const AH_FROM_SITE = { head: "Head", face: "Face", neck: "Neck", armour: "Chest", clothes: "Clothes", back: "Back", belt: "Belt", lhip: "LHip", rhip: "RHip", main: "LHand", off: "RHand", feet: "Feet", lring: "LRing", rring: "RRing" }
+async function ahSiteApplyMove(actor, op) {
+  const it = actor.items.get(op.item)
+  if (!it) return "that item isn't there any more"
+  const eq = ahHeadlessCtx(actor)
+  const wasWorn = !!eq.worn[op.item] || eq.back.includes(op.item)
+  if (op.to.startsWith("slot:")) {
+    const slot = AH_FROM_SITE[op.to.slice(5)]
+    if (!slot) return "unknown spot"
+    if (eq.worn[op.item] === slot || (slot === "Back" && eq.back.includes(op.item))) return null
+    delete eq.worn[op.item]; eq.back = eq.back.filter(x => x !== op.item)
+    const m = eq.metaById[op.item] || { equipSlots: [] }
+    if (!ahFreeBody(eq, m).has(slot)) return "it doesn't go there, or that spot is taken"
+    const { ctx } = ahSiteParts(actor)
+    for (const u of ctx.units.filter(u => u.itemId === op.item)) ahAssignUnit(ctx, u.uid, null)   // out of any bag
+    if (slot === "Back") eq.back.push(op.item); else eq.worn[op.item] = slot
+    await ahSaveEquipObj(actor, eq.worn, eq.back)
+    try { if (it.system && ("equipped" in it.system)) await it.update({ "system.equipped": true }) } catch {}
+  } else {
+    if (wasWorn) {
+      delete eq.worn[op.item]; eq.back = eq.back.filter(x => x !== op.item)
+      await ahSaveEquipObj(actor, eq.worn, eq.back)
+      try { if (it.system && ("equipped" in it.system)) await it.update({ "system.equipped": false }) } catch {}
+    }
+    const { ctx } = ahSiteParts(actor)
+    const binId = op.to ? op.to.slice(4) : null, bin = binId ? ctx.binById[binId] : null
+    if (binId && !bin) return "that bag isn't being worn"
+    if (bin) { const why = ahFitWhy(ctx, op.item, bin); if (why) return String(why) }
+    const units = ctx.units.filter(u => u.itemId === op.item)
+    if (binId && !units.length) return "it can't go in a bag"
+    for (const u of units) ahAssignUnit(ctx, u.uid, binId)
+  }
+  await ahRecomputeActor(actor)
+  return null
+}
+
 function ahBuildPanel(actor, opts = {}) {
   const v2 = !!opts.v2   // the overhauled look (setting "ahLook" = new); same data + interactions
   const cfg = AH.cfg()
@@ -8289,4 +8329,4 @@ function pbDressSheet(app, html) {
 for (const h of ["renderActorSheet", "renderActorSheetV2"]) Hooks.on(h, (app, html) => { try { pbDressSheet(app, html) } catch (e) { console.warn("[pendant-bridge] sheet pill failed", e) } })
 
 // (2026-12-13) player sheets + inventories → the player site (site-sync.js); hands over the read-only AH reader
-installSiteSync({ ahParts: ahSiteParts, resolveImg })
+installSiteSync({ ahParts: ahSiteParts, applyMove: ahSiteApplyMove, resolveImg })
