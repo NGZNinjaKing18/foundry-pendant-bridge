@@ -7,7 +7,7 @@
 //
 // Moves players make on the site (the site queue) are taken every 30 s and applied with the Anti-Hammer's own rules.
 // The key never reaches players: it is a per-user setting (Foundry 13+; per-browser before that), set by the GM.
-import { sheetFrom, invFrom } from "./site-sync-model.js"
+import { sheetFrom, invFrom, hpAfter, rollJson, rollIsFresh } from "./site-sync-model.js"
 import { siteMarkets, siteDeal, sitePrices } from "./market.js"
 
 const MOD = "pendant-bridge"
@@ -31,6 +31,11 @@ function isSender() {
   return !gms.length || gms.reduce((a, b) => (String(a.id) <= String(b.id) ? a : b)).id === me.id
 }
 const isPC = (a) => !!a && a.type === "character" && !!a.hasPlayerOwner
+// Players logged into Foundry who own this character (not the GM). The site uses "playing" to check the sheet
+// often and to send rolls to this chat; with nobody playing it stays slow and rolls stay on the site.
+const playersOf = (a) => game.users.filter(u => !u.isGM && a.testUserPermission?.(u, "OWNER"))
+const playingNow = (a) => playersOf(a).some(u => u.active)
+const anyPlaying = () => game.users.some(u => u.active && !u.isGM)
 
 export function snapshot(actor) {
   const items = actor.items.map(i => ({ name: i.name, type: i.type, system: i.system }))
@@ -46,7 +51,7 @@ export function snapshot(actor) {
     // prices = the market's synced ones (item library + RealmScreen regions / sell prices), not each copy's own
     try { const P = sitePrices(actor); for (const x of inv.items) if (P[x.id]) { x.bronze = P[x.id].bronze; x.sell = P[x.id].sell; x.row = P[x.id].row } } catch (e) { console.warn("[pendant-bridge] site prices failed", actor.name, e) }
   } catch (e) { console.warn("[pendant-bridge] site inventory failed", actor.name, e) }
-  return { id: actor.id, name: actor.name, type: actor.type, img: resolveImg(actor.img), player: !!actor.hasPlayerOwner, sheet, inv, at: Date.now() }
+  return { id: actor.id, name: actor.name, type: actor.type, img: resolveImg(actor.img), player: !!actor.hasPlayerOwner, playing: playingNow(actor), sheet, inv, at: Date.now() }
 }
 
 async function post(path, body) {
@@ -76,11 +81,12 @@ function mark(actor, wait = WAIT) {
   if (!timer) timer = setTimeout(flush, wait)
 }
 // ── moves players made on the site: take them, apply them, report back (every 30 s while this client sends) ──
-const TAKE_EVERY = 30_000
-let taking = false
+const TAKE_EVERY = 30_000, TAKE_PLAYING = 3_000   // every 3 s while a player is logged in (rolls, HP)
+let taking = false, lastTake = 0
+const tick = () => { if (Date.now() - lastTake >= (anyPlaying() ? TAKE_PLAYING : TAKE_EVERY)) takeOps() }
 async function takeOps() {
   if (!ready() || !isSender() || taking || !applyMove) return
-  taking = true
+  taking = true; lastTake = Date.now()
   try {
     const { ops = [] } = await post("/api/foundry/ops")
     const done = [], failed = []
@@ -93,6 +99,13 @@ async function takeOps() {
         const now = here ? here.at || "" : null, modified = Number(a._stats?.modifiedTime) || 0
         if (now != null && now !== (op.from || "") && now !== (op.to || "") && modified > op.at) { failed.push({ id: op.id, why: "it was moved in Foundry since" }); mark(a, 500); continue }
       }
+      if (op.type === "roll") { if (rollIsFresh(op)) await postRoll(a, op).catch(e => console.warn("[pendant-bridge] site roll failed", e)); done.push(op.id); continue }
+      if (op.type === "hp") {
+        try { const n = hpAfter(a.system?.attributes?.hp || {}, op.delta)
+          await a.update({ "system.attributes.hp.value": n.value, "system.attributes.hp.temp": n.temp }); done.push(op.id) }
+        catch (e) { failed.push({ id: op.id, why: String(e?.message || e) }) }
+        mark(a, 1500); continue
+      }
       try { const why = op.type === "buy" || op.type === "sell" ? await siteDeal(a, op) : await applyMove(a, op); if (why) failed.push({ id: op.id, why }); else done.push(op.id) }
       catch (e) { failed.push({ id: op.id, why: String(e?.message || e) }) }
       mark(a, 1500)
@@ -100,6 +113,15 @@ async function takeOps() {
     if (done.length || failed.length) await post("/api/foundry/ops/done", { done, failed })
   } catch (e) { console.warn("[pendant-bridge] taking site moves failed:", e?.message || e) }
   finally { taking = false }
+}
+// A roll made on the site, posted as that player's roll (the site server rolled the die; Foundry shows the same one).
+async function postRoll(a, op) {
+  const by = playersOf(a).find(u => u.active) || playersOf(a)[0]
+  const who = foundry.utils.isNewerVersion(game.version, "11.999") ? { author: by?.id } : { user: by?.id }
+  let rolls = []
+  try { rolls = [Roll.fromData(rollJson(op))] } catch (e) { console.warn("[pendant-bridge] site roll data", e) }
+  await ChatMessage.create({ ...(by ? who : {}), speaker: ChatMessage.getSpeaker({ actor: a }), flavor: String(op.label || "Roll").slice(0, 60),
+    ...(rolls.length ? { rolls, sound: CONFIG.sounds?.dice } : { content: String(rollJson(op).total) }), flags: { [MOD]: { site: true } } })
 }
 // the markets players can shop in (General + the GM's open local market) → the site's Market tab
 let marketsT = null
@@ -159,7 +181,7 @@ export function installSiteSync(helpers = {}) {
     const type = menuClass()
     if (type) game.settings.registerMenu(MOD, "siteSyncMenu", { name: "Player site", label: "Set up", hint: "Send player characters' sheets and inventories to the player site.", icon: "fa-solid fa-globe", type, restricted: true })
   })
-  Hooks.once("ready", () => { if (ready() && isSender()) { sendAll(); takeOps(); marketsSoon() } setInterval(takeOps, TAKE_EVERY); setInterval(marketsSoon, 15 * 60_000) })
+  Hooks.once("ready", () => { if (ready() && isSender()) { sendAll(); takeOps(); marketsSoon() } setInterval(tick, TAKE_PLAYING); setInterval(marketsSoon, 15 * 60_000) })
   Hooks.on("updateSetting", (st) => { if (/^pendant-bridge\.(openMarket|markets|marketRegion)$/.test(st?.key || "")) marketsSoon() })
   for (const h of ["createItem", "updateItem", "deleteItem"]) Hooks.on(h, (doc) => { if (!doc?.parent) marketsSoon() })   // the item library is the General market
   Hooks.on("updateActor", (a) => mark(a))
@@ -167,5 +189,10 @@ export function installSiteSync(helpers = {}) {
     Hooks.on(h, (doc) => { const a = doc?.parent; if (a?.documentName === "Actor") mark(a) })
   }
   // a GM leaving can make this client the sender: send everything once so nothing waits
-  Hooks.on("userConnected", () => { if (ready() && isSender() && !lastOk) sendAll() })
+  Hooks.on("userConnected", (user) => {
+    if (!ready() || !isSender()) return
+    if (!lastOk) return sendAll()
+    // a player logging in or out changes "playing" on their characters: tell the site soon
+    for (const a of game.actors) if (isPC(a) && a.testUserPermission?.(user, "OWNER")) mark(a, 500)
+  })
 }

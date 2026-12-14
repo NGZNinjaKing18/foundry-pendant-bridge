@@ -109,3 +109,27 @@ export function invFrom({ items = [], metaById = {}, worn = {}, back = [], bins 
   })
   return { bronze: coinsToBronze(currency), cap: Math.round(num(cap)), bags, storage, items: out }
 }
+
+// ── At the table (2026-12-14): HP changes and rolls made on the site ──────────────────────────────
+
+/** HP after a change from the site. `delta` < 0 = damage (temp HP first), > 0 = healing (never past max). */
+export function hpAfter(hp = {}, delta = 0) {
+  const max = Math.max(0, num(hp.max)), d = Math.trunc(num(delta))
+  let value = Math.max(0, num(hp.value)), temp = Math.max(0, num(hp.temp))
+  if (d < 0) { const off = Math.min(temp, -d); temp -= off; value = Math.max(0, value - (-d - off)) }
+  else if (d > 0) value = max > 0 ? Math.min(max, value + d) : value + d
+  return { value, temp }
+}
+
+/** A site roll (the site server rolled the die) as Foundry's Roll JSON, so the chat card shows that same die. */
+export function rollJson(op = {}) {
+  const d = Math.min(20, Math.max(1, Math.trunc(num(op.d, 1)))), mod = Math.trunc(num(op.mod))
+  const terms = [{ class: "Die", options: {}, evaluated: true, number: 1, faces: 20, modifiers: [], results: [{ result: d, active: true }] }]
+  if (mod) terms.push({ class: "OperatorTerm", options: {}, evaluated: true, operator: mod < 0 ? "-" : "+" },
+    { class: "NumericTerm", options: {}, evaluated: true, number: Math.abs(mod) })
+  return { class: "Roll", options: {}, dice: [], formula: mod ? `1d20 ${mod < 0 ? "-" : "+"} ${Math.abs(mod)}` : "1d20", terms, total: d + mod, evaluated: true }
+}
+
+/** Old rolls are dropped, not posted late: a roll only means something at the moment it was made. */
+export const ROLL_FRESH_MS = 2 * 60_000
+export const rollIsFresh = (op, now = Date.now()) => !!op && now - num(op.at) <= ROLL_FRESH_MS
