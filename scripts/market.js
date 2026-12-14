@@ -128,10 +128,10 @@ const tellDeal = (deal) => { if (game.user?.isGM) onDeal(deal); else emit({ t: "
 
 // ── where you can shop: the General market (the item library, any time) + the local one the GM opened ──
 const shopCopy = (it) => { const d = it.toObject(); delete d._id; delete d.folder; delete d.ownership; delete d.sort; return d }
-function generalSource() {
+function generalSource(here = hereNow()) {
   const lib = libraryItems()
   const byId = new Map(lib.map(i => [i.id, i]))
-  const { regions, day } = regionWorld(), here = hereNow()
+  const { regions, day } = regionWorld()
   const rows = generalRows(lib, MOD).map(r => {
     const choices = priceChoices(byId.get(r.itemId)?.flags?.[MOD]?.prices, r.bronze, regions, day)
     const c = pickChoice(choices, here)
@@ -147,7 +147,7 @@ function localSource() {
   return o ? { ...o.market, local: true, rateText: o.rateText || "", data: (id) => o.items?.[id] || null } : null
 }
 /** Every market a player can shop in right now: the GM's open local market first, then the General market. */
-export function marketSources() { return [localSource(), generalSource()].filter(Boolean) }
+export function marketSources(here) { return [localSource(), here === undefined ? generalSource() : generalSource(here)].filter(Boolean) }
 export const marketSource = (id) => { const all = marketSources(); return all.find(s => s.id === id) || all[0] }
 
 /** The purse flashes red for a second (can't afford — nothing else happens). */
@@ -514,14 +514,17 @@ function siteCat(cat, d) {
   return SITE_CAT[cat] || (d?.type === "weapon" ? "weapons" : d?.type === "container" ? "containers" : d?.type === "tool" ? "tools" : "gear")
 }
 export function siteMarkets() {
-  return marketSources().map(src => ({
+  const regs = marketRegions().map(g => ({ ref: g.ref, name: g.name, path: g.path || "" }))
+  return marketSources("").map(src => ({ regions: src.local ? [] : regs,
     id: src.id, name: src.name || "Market", area: src.area || "", local: !!src.local, buys: !!src.buys,
     sellRate: Number.isFinite(Number(src.sellRate)) ? Number(src.sellRate) : GENERAL_SELL_RATE,
-    rows: (src.rows || []).filter(r => !r.ask).slice(0, 2000).map(r => {
+    rows: (src.rows || []).slice(0, 2000).map(r => {
       const d = src.data(r.itemId) || {}
       const sell = src.local ? sellFor(src, r.bronze, r.sell) : (r.sell ?? sellBronze(src, r.bronze, r.sellFlag))
+      // RealmScreen's regional prices: the region's own price + sell (+ used) price; a region without one = the list price
+      const prices = src.local ? [] : (r.choices || []).filter(c => c.ref).map(c => ({ ref: c.ref, bronze: c.bronze, sell: c.sell ?? sellBronze(src, c.bronze, r.sellFlag), used: c.used ?? null }))
       return { itemId: r.itemId, name: r.name, img: r.img || d.img || "", bronze: r.bronze, sell, stock: r.stock ?? null, type: d.type || "loot",
-        lb: Number(d.system?.weight?.value ?? d.system?.weight) || 0, cat: siteCat(r.cat, d), props: Array.isArray(d.system?.properties) ? d.system.properties.slice(0, 12) : [] }
+        lb: Number(d.system?.weight?.value ?? d.system?.weight) || 0, prices, cat: siteCat(r.cat, d), props: Array.isArray(d.system?.properties) ? d.system.properties.slice(0, 12) : [] }
     }),
   }))
 }
@@ -544,21 +547,21 @@ export function sellQuote(src, it) {
 }
 /** Today's General-market price + sell price for each carried item (the player site's inventory). id → { bronze, sell } */
 export function sitePrices(actor) {
-  const gen = marketSources().find(s => s.id === GENERAL), out = {}
+  const gen = marketSources("").find(s => s.id === GENERAL), out = {}   // list prices; the site applies the reader's region via the row
   if (!gen || !actor) return out
   for (const it of actor.items) { if (!sellable(it, { needPrice: false })) continue
-    const q = sellQuote(gen, it); out[it.id] = { bronze: q.row ? q.row.bronze : priceBronze(it.system?.price), sell: q.ask ? null : q.amount } }
+    const q = sellQuote(gen, it); out[it.id] = { bronze: q.row ? q.row.bronze : priceBronze(it.system?.price), sell: q.ask ? sellBronze(gen, q.row.bronze, q.row.sellFlag) : q.amount, row: q.row?.itemId || "" } }
   return out
 }
 /** One site order: { type: "buy", market, item: <row itemId> } | { type: "sell", market, item: <actor item id> }.
  *  → null when done, else why not. */
 export async function siteDeal(actor, op) {
-  const src = marketSources().find(s => s.id === op.market)
+  const src = marketSources(String(op.region || "")).find(s => s.id === op.market)   // the region the player picked on the site
   if (!src) return "that market isn't open any more"
   if (op.type === "buy") {
     const row = src.rows.find(r => r.itemId === op.item)
     if (!row) return "that market doesn't sell it any more"
-    if (row.ask) return "the GM sets that price in Foundry"
+    if (row.ask) return "pick the region you're buying in first"
     const r = await buyFrom(src, op.item, actor)
     return r === "ok" ? null : r === "poor" ? "not enough coin" : r === "out" ? "sold out" : "couldn't buy it"
   }
@@ -568,7 +571,7 @@ export async function siteDeal(actor, op) {
     if (!it) return "that item isn't there any more"
     if (!sellable(it, { needPrice: false })) return "that can't be sold"
     const quote = sellQuote(src, it)
-    if (quote.ask) return "the GM sets that price in Foundry"
+    if (quote.ask) return "pick the region you're selling in first"
     const amount = quote.amount   // the market's synced price (region / saved sell price / half), as in the market window
     if (!amount) return "nobody pays for that"
     const q = it.system?.quantity ?? 1

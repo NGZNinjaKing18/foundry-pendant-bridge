@@ -44,7 +44,7 @@ export function snapshot(actor) {
     const raw = {}; for (const i of actor.items) raw[i.id] = { system: i.system }
     inv = invFrom({ ...parts, raw, currency: actor.system?.currency, cap: actor.system?.attributes?.encumbrance?.max })
     // prices = the market's synced ones (item library + RealmScreen regions / sell prices), not each copy's own
-    try { const P = sitePrices(actor); for (const x of inv.items) if (P[x.id]) { x.bronze = P[x.id].bronze; x.sell = P[x.id].sell } } catch (e) { console.warn("[pendant-bridge] site prices failed", actor.name, e) }
+    try { const P = sitePrices(actor); for (const x of inv.items) if (P[x.id]) { x.bronze = P[x.id].bronze; x.sell = P[x.id].sell; x.row = P[x.id].row } } catch (e) { console.warn("[pendant-bridge] site prices failed", actor.name, e) }
   } catch (e) { console.warn("[pendant-bridge] site inventory failed", actor.name, e) }
   return { id: actor.id, name: actor.name, type: actor.type, img: resolveImg(actor.img), player: !!actor.hasPlayerOwner, sheet, inv, at: Date.now() }
 }
