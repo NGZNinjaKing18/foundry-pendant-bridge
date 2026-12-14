@@ -57,6 +57,7 @@ import {} from "./albuna.js"         // per-sheet Albuna coins (bronze / silver 
 import { bagSpec, bagCap, libraryDefOf, carryOverride, spacesOverride, hexLabel, itemForm, formShape, lengthAllows, typeTag, storageFor, takesLabel, fitReason, setStoreRules, storeRules, DEFAULT_STORE_RULES, ITEM_GROUPS, STORE_CLASSES, CLASS_TAKES } from "./ah-carry-model.js"   // Anti-Hammer: what kind of bag a container is + carry settings from the RealmScreen library item
 import { importCoreItems, importCoreFeats } from "./realm-items.js"   // RealmScreen items: green d20 mark on linked items + importing dnd5e's mundane items
 import { setMarketSender, marketsSet, openMarket, closeMarket } from "./market.js"   // RealmScreen local markets: pop-up shop, Buy/Sell in Albuna coins, money readout
+import { installSiteSync } from "./site-sync.js"   // (2026-12-13) player sheets + inventories → the player site, straight from Foundry
 import {} from "./ration-guard.js"   // a D&D Beyond import keeps inventory + money
 import { setBestMomentSender, bestMomentGrant, bestMomentClear } from "./best-moment.js"   // Best Moment winner: gold glow + advantage on the first d20
 import { setSessionOverSender, setSessionOver, sessionOverAnswer } from "./session-over.js"   // Session Over window (GM + read-only players)
@@ -7463,6 +7464,38 @@ function ahDragItem(ctx, id, from, ev) {
   window.addEventListener("wheel", wheel, { capture: true, passive: false })
 }
 
+/** (2026-12-13) The Anti-Hammer layout as DATA for the player site (site-sync.js): the same steps as ahBuildPanel
+ *  up to placement, with every write left out (no self-heal, no auto-place) so it is safe to run anywhere. */
+function ahSiteParts(actor) {
+  const cfg = AH.cfg(), sum = ahStateOf(actor)
+  const capacity = Math.max(0, Math.round(sum.capacity))
+  const items = sum.items.map(it => ({ id: it.id, name: it.name, type: it.type, img: it.img, qty: it.qty, spaces: it.spaces, shape: (Array.isArray(it.shape) && it.shape.length) ? it.shape : ahShapeFor(ahCellSize(it), ahHashOf(it.id)) }))
+  const byId = {}; for (const it of items) byId[it.id] = it
+  const metaById = {}; for (const it of items) { let m; try { m = ahMeta(actor.items.get(it.id)) } catch { m = null } metaById[it.id] = m || { equipSlots: [], carryType: "Miscellaneous", grantsSlots: null } }
+  const ctx = { actor, items, byId, metaById, validList: [], validSet: new Set(), geom: ahGeom(0), canArrange: false, placed: new Map(), worn: {}, back: [],
+    units: [], unitById: {}, bundleN: {}, cfg, capEach: capacity, v2: true }
+  ctx.mount = isMount(actor); ctx.noBody = actor.type === "vehicle"
+  const eq = ctx.mount || ctx.noBody ? { worn: {}, back: [] } : ahBuildEquip(actor, metaById, byId); ctx.worn = eq.worn; ctx.back = eq.back
+  const wornSet = ctx.mount ? tackOnIds(actor) : new Set(ahEquippedIds(ctx))
+  for (const it of items) {
+    if (wornSet.has(it.id)) continue
+    const real = actor.items.get(it.id), bi = real ? ahBundleInfo(real, cfg) : { active: false, count: 1 }
+    const n = bi.active && bi.count > 1 ? bi.count : 1
+    for (let k = 0; k < n; k++) { const uid = n > 1 ? it.id + "#" + k : it.id; const u = { uid, id: uid, itemId: it.id, name: it.name, shape: n > 1 ? bi.perShape : it.shape, spaces: n > 1 ? bi.per : it.spaces }; ctx.units.push(u); ctx.unitById[uid] = u }
+    ctx.bundleN[it.id] = n
+  }
+  const baseBag = ahContCapTotal(ctx) + ahGearStorage(actor)
+  const bagCapacity = ctx.mount ? mountBags(actor).reduce((n, b) => n + (Number(b.cap) || 0), 0) : (baseBag > 0 ? baseBag + ahStrBonus(actor, cfg) : 0)
+  ctx.bagCapacity = bagCapacity
+  const vc = ahValidCells(bagCapacity); ctx.validList = vc.list; ctx.validSet = vc.set; ctx.geom = ahGeom(bagCapacity)
+  ctx.bins = ctx.mount ? ahMountBins(ctx) : (bagCapacity > 0 ? ahSepBins(ctx) : [])
+  if (!ctx.mount) { const sb = ahStorageBins(ctx); if (sb.length) ctx.bins = ctx.bins.concat(sb) }
+  ctx.binById = {}; for (const b of ctx.bins) ctx.binById[b.binId] = b
+  ctx.separate = ctx.bins.length > 0
+  if (ctx.separate && ahBinding(ctx)) ctx.units = ctx.units.filter(u => !ahInUnmanagedContainer(ctx, u.itemId))
+  ctx.placed = ctx.separate ? ahBuildSepPlaced(ctx) : new Map()
+  return { items, metaById, worn: ctx.worn, back: ctx.back, bins: ctx.bins.map(b => ({ binId: b.binId, label: b.label, kind: b.kind, cap: b.cap, types: b.types, zone: b.zone, location: b.location || "" })), placed: ctx.placed, units: ctx.units }
+}
 function ahBuildPanel(actor, opts = {}) {
   const v2 = !!opts.v2   // the overhauled look (setting "ahLook" = new); same data + interactions
   const cfg = AH.cfg()
@@ -8254,3 +8287,6 @@ function pbDressSheet(app, html) {
   })
 }
 for (const h of ["renderActorSheet", "renderActorSheetV2"]) Hooks.on(h, (app, html) => { try { pbDressSheet(app, html) } catch (e) { console.warn("[pendant-bridge] sheet pill failed", e) } })
+
+// (2026-12-13) player sheets + inventories → the player site (site-sync.js); hands over the read-only AH reader
+installSiteSync({ ahParts: ahSiteParts, resolveImg })
