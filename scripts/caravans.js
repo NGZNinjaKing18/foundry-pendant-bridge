@@ -19,10 +19,10 @@
 // ──────────────────────────────────────────────────────────────
 
 import { unitPx, placeOptions } from "./party.js"
+import { homeActorFolderId } from "./home-folder.js"
 
 const MOD = "pendant-bridge"
 const SYNC = "pendantCaravanSync"
-const FOLDER = "RealmScreen caravans"
 const flagOf = (doc) => doc?.getFlag?.(MOD, "caravan") || null
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
 
@@ -58,11 +58,7 @@ function actorType() {
   const types = new Set([...Object.keys(CONFIG.Actor?.dataModels || {}), ...Object.keys(game.system?.documentTypes?.Actor || {})])
   return types.has("vehicle") ? "vehicle" : types.has("npc") ? "npc" : [...types].find(t => t !== "base") || "base"
 }
-async function folderId() {
-  const f = game.folders?.find(x => x.type === "Actor" && x.name === FOLDER)
-  if (f) return f.id
-  try { return (await Folder.create({ name: FOLDER, type: "Actor" }))?.id || null } catch { return null }
-}
+async function folderId() { return homeActorFolderId() }
 const bioOf = (c) => {
   const cargo = String(c.cargo || "").split("\n").map(s => s.trim()).filter(Boolean)
   return `<p><strong>Crew:</strong> ${Number(c.crew) || 0}</p>${cargo.length ? `<p><strong>Cargo:</strong></p><ul>${cargo.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}<p><em>A RealmScreen caravan — its route and stops are set in RealmScreen.</em></p>`

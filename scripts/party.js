@@ -27,6 +27,7 @@
 // ──────────────────────────────────────────────────────────────
 
 import { realmRecords } from "./mapviews.js"
+import { homeActorFolderId } from "./home-folder.js"
 
 const MOD = "pendant-bridge"
 const SYNC = "pendantPartySync"          // update option on our own writes
@@ -114,13 +115,7 @@ async function newTokenData(scene, t, key) {
 const groupFlag = (a) => a?.getFlag?.(MOD, "partyGroup") || null
 const groupsSupported = () => !!(CONFIG.Actor?.dataModels?.group || game.system?.documentTypes?.Actor?.group)
 const memberIds = (g) => (g.system?.toObject?.().members ?? []).map(m => m.actor).filter(Boolean)
-const FOLDER = "RealmScreen parties"
-
-async function partyFolder() {
-  const have = game.folders.find(f => f.type === "Actor" && f.getFlag?.(MOD, "partyFolder"))
-  if (have) return have.id
-  try { return (await Folder.create({ name: FOLDER, type: "Actor", flags: { [MOD]: { partyFolder: true } } }))?.id ?? null } catch { return null }
-}
+async function partyFolder() { return homeActorFolderId() }
 
 // Players who own a member can open the group (see its sheet, pull tokens out).
 function ownershipFor(ids) {
