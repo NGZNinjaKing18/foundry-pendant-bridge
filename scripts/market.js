@@ -519,10 +519,36 @@ export function siteMarkets() {
     sellRate: Number.isFinite(Number(src.sellRate)) ? Number(src.sellRate) : GENERAL_SELL_RATE,
     rows: (src.rows || []).filter(r => !r.ask).slice(0, 2000).map(r => {
       const d = src.data(r.itemId) || {}
-      return { itemId: r.itemId, name: r.name, img: r.img || d.img || "", bronze: r.bronze, stock: r.stock ?? null, type: d.type || "loot",
+      const sell = src.local ? sellFor(src, r.bronze, r.sell) : (r.sell ?? sellBronze(src, r.bronze, r.sellFlag))
+      return { itemId: r.itemId, name: r.name, img: r.img || d.img || "", bronze: r.bronze, sell, stock: r.stock ?? null, type: d.type || "loot",
         lb: Number(d.system?.weight?.value ?? d.system?.weight) || 0, cat: siteCat(r.cat, d), props: Array.isArray(d.system?.properties) ? d.system.properties.slice(0, 12) : [] }
     }),
   }))
+}
+/**
+ * What `src` pays for one `it` an actor carries: the SAME price the market window shows. A thing the market lists
+ * (by the defId a purchase leaves on it, else by name) sells at its library row's price: the region's sell price,
+ * the item's saved sell price (RealmScreen's sell), else half of today's price. Never the carried copy's own
+ * price, which can be old or came with a different stack. Not listed → its own price, the same way.
+ * → { amount, used, ask, row } (ask = the price depends on the region and none is picked).
+ */
+export function sellQuote(src, it) {
+  const row = src?.rows?.find(r => ownedFor([it], r, MOD)) || null
+  if (row) {
+    if (src.local) return { amount: sellFor(src, row.bronze, row.sell), used: row.used ?? null, ask: false, row }
+    if (row.ask) return { amount: 0, used: null, ask: true, row }
+    return { amount: row.sell ?? sellBronze(src, row.bronze, row.sellFlag), used: row.used ?? null, ask: false, row }
+  }
+  const own = priceBronze(it?.system?.price)
+  return { amount: src?.local ? sellFor(src, own) : sellBronze(src, own, it?.flags?.[MOD]?.sell), used: null, ask: false, row: null }
+}
+/** Today's General-market price + sell price for each carried item (the player site's inventory). id → { bronze, sell } */
+export function sitePrices(actor) {
+  const gen = marketSources().find(s => s.id === GENERAL), out = {}
+  if (!gen || !actor) return out
+  for (const it of actor.items) { if (!sellable(it, { needPrice: false })) continue
+    const q = sellQuote(gen, it); out[it.id] = { bronze: q.row ? q.row.bronze : priceBronze(it.system?.price), sell: q.ask ? null : q.amount } }
+  return out
 }
 /** One site order: { type: "buy", market, item: <row itemId> } | { type: "sell", market, item: <actor item id> }.
  *  → null when done, else why not. */
@@ -540,8 +566,10 @@ export async function siteDeal(actor, op) {
     if (!src.buys) return "that market doesn't buy"
     const it = actor.items.get(op.item)
     if (!it) return "that item isn't there any more"
-    if (!sellable(it)) return "that can't be sold"
-    const amount = src.local ? sellFor(src, priceBronze(it.system?.price)) : sellBronze(src, priceBronze(it.system?.price), it.flags?.[MOD]?.sell)
+    if (!sellable(it, { needPrice: false })) return "that can't be sold"
+    const quote = sellQuote(src, it)
+    if (quote.ask) return "the GM sets that price in Foundry"
+    const amount = quote.amount   // the market's synced price (region / saved sell price / half), as in the market window
     if (!amount) return "nobody pays for that"
     const q = it.system?.quantity ?? 1
     if (q > 1) await it.update({ "system.quantity": q - 1 }); else await it.delete()

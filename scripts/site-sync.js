@@ -8,7 +8,7 @@
 // Moves players make on the site (the site queue) are taken every 30 s and applied with the Anti-Hammer's own rules.
 // The key never reaches players: it is a per-user setting (Foundry 13+; per-browser before that), set by the GM.
 import { sheetFrom, invFrom } from "./site-sync-model.js"
-import { siteMarkets, siteDeal } from "./market.js"
+import { siteMarkets, siteDeal, sitePrices } from "./market.js"
 
 const MOD = "pendant-bridge"
 const WAIT = 3000          // after a change, before sending (one send for a burst of edits)
@@ -43,6 +43,8 @@ export function snapshot(actor) {
     for (const it of parts.items) it.img = resolveImg(it.img)
     const raw = {}; for (const i of actor.items) raw[i.id] = { system: i.system }
     inv = invFrom({ ...parts, raw, currency: actor.system?.currency, cap: actor.system?.attributes?.encumbrance?.max })
+    // prices = the market's synced ones (item library + RealmScreen regions / sell prices), not each copy's own
+    try { const P = sitePrices(actor); for (const x of inv.items) if (P[x.id]) { x.bronze = P[x.id].bronze; x.sell = P[x.id].sell } } catch (e) { console.warn("[pendant-bridge] site prices failed", actor.name, e) }
   } catch (e) { console.warn("[pendant-bridge] site inventory failed", actor.name, e) }
   return { id: actor.id, name: actor.name, type: actor.type, img: resolveImg(actor.img), player: !!actor.hasPlayerOwner, sheet, inv, at: Date.now() }
 }
