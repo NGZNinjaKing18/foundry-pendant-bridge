@@ -7,7 +7,7 @@
 //
 // Moves players make on the site (the site queue) are taken every 30 s and applied with the Anti-Hammer's own rules.
 // The key never reaches players: it is a per-user setting (Foundry 13+; per-browser before that), set by the GM.
-import { sheetFrom, invFrom, hpAfter, rollJson, rollIsFresh } from "./site-sync-model.js"
+import { sheetFrom, invFrom, hpAfter, hpMax, rollJson, rollIsFresh } from "./site-sync-model.js"
 import { siteMarkets, siteDeal, sitePrices } from "./market.js"
 
 const MOD = "pendant-bridge"
@@ -50,7 +50,7 @@ export function snapshot(actor) {
     // prices = the market's synced ones (item library + RealmScreen regions / sell prices), not each copy's own
     try { const P = sitePrices(actor); for (const x of inv.items) if (P[x.id]) { x.bronze = P[x.id].bronze; x.sell = P[x.id].sell; x.row = P[x.id].row } } catch (e) { console.warn("[pendant-bridge] site prices failed", actor.name, e) }
   } catch (e) { console.warn("[pendant-bridge] site inventory failed", actor.name, e) }
-  return { id: actor.id, name: actor.name, type: actor.type, img: resolveImg(actor.img), player: !!actor.hasPlayerOwner, playing: playingNow(actor), sheet, inv, at: Date.now() }
+  return { id: actor.id, name: actor.name, type: actor.type, img: resolveImg(actor.img), player: !!actor.hasPlayerOwner, playing: playingNow(actor), main: game.users.some(u => !u.isGM && u.character?.id === actor.id), sheet, inv, at: Date.now() }
 }
 
 async function post(path, body) {
@@ -101,7 +101,7 @@ async function takeOps() {
       }
       if (op.type === "roll") { if (rollIsFresh(op)) await postRoll(a, op).catch(e => console.warn("[pendant-bridge] site roll failed", e)); done.push(op.id); continue }
       if (op.type === "hp") {
-        try { const n = hpAfter(a.system?.attributes?.hp || {}, op.delta)
+        try { const hp0 = a.system?.attributes?.hp || {}, n = hpAfter({ ...hp0, max: hpMax(hp0) }, op.delta)
           await a.update({ "system.attributes.hp.value": n.value, "system.attributes.hp.temp": n.temp }); done.push(op.id) }
         catch (e) { failed.push({ id: op.id, why: String(e?.message || e) }) }
         mark(a, 1500); continue

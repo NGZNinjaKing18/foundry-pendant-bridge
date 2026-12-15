@@ -23,3 +23,12 @@ test("stale rolls are not posted", () => {
   assert.equal(rollIsFresh({ at: 1000 }, 1000 + ROLL_FRESH_MS), true)
   assert.equal(rollIsFresh({ at: 1000 }, 1001 + ROLL_FRESH_MS), false)
 })
+
+import { hpMax, sheetFrom } from "../scripts/site-sync-model.js"
+test("max HP is the sheet's: prepared max plus temporary max", () => {
+  assert.equal(hpMax({ max: 30, tempmax: 5 }), 35)
+  assert.equal(hpMax({ max: 30, tempmax: -4, effectiveMax: 26 }), 26)
+  assert.equal(hpMax({}), 0)
+  const s = sheetFrom({ system: { attributes: { hp: { value: 12, max: 20, temp: 3, tempmax: 2 }, ac: { value: 17 } } } })
+  assert.deepEqual(s.hp, { value: 12, max: 22, temp: 3 }); assert.equal(s.ac, 17)
+})

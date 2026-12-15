@@ -28,6 +28,12 @@ const ABS = ["str", "dex", "con", "int", "wis", "cha"]
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d)
 const text = (v, max = 120) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max)
 
+/** Max HP as the dnd5e sheet shows it: the prepared max plus temporary max HP (dnd5e 3+ has it as effectiveMax). */
+export function hpMax(hp = {}) {
+  if (Number.isFinite(Number(hp.effectiveMax))) return Math.max(0, Number(hp.effectiveMax))
+  return Math.max(0, num(hp.max) + num(hp.tempmax))
+}
+
 /** `system` = the actor's PREPARED system data; `items` = [{ name, type, system }]; `statuses` = condition ids. */
 export function sheetFrom({ system: s = {}, items = [], statuses = [], skillLabels = {} }) {
   const a = s.attributes || {}
@@ -62,7 +68,7 @@ export function sheetFrom({ system: s = {}, items = [], statuses = [], skillLabe
   return {
     cls: classes.map(c => `${text(c.name, 40)} ${num(c.system?.levels)}`).join(" / ") || "",
     level: lv, prof: num(a.prof, 2), speed: walk ? `${walk} ${a.movement?.units || "ft"}` : "",
-    ac: num(a.ac?.value, 10), hp: { value: num(a.hp?.value), max: num(a.hp?.max), temp: num(a.hp?.temp) },
+    ac: num(a.ac?.value, 10), hp: { value: num(a.hp?.value), max: hpMax(a.hp), temp: num(a.hp?.temp) },
     ab, saves, saveTot, skills, slots, hitDice: dice.join(" + "), hdMax, hdLeft, features,
     conditions: Array.from(statuses || []).map(x => text(x, 30)).slice(0, 30),
     death: [num(a.death?.success), num(a.death?.failure)],
