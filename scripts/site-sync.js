@@ -35,7 +35,6 @@ const isPC = (a) => !!a && a.type === "character" && !!a.hasPlayerOwner
 // often and to send rolls to this chat; with nobody playing it stays slow and rolls stay on the site.
 const playersOf = (a) => game.users.filter(u => !u.isGM && a.testUserPermission?.(u, "OWNER"))
 const playingNow = (a) => playersOf(a).some(u => u.active)
-const anyPlaying = () => game.users.some(u => u.active && !u.isGM)
 
 export function snapshot(actor) {
   const items = actor.items.map(i => ({ name: i.name, type: i.type, system: i.system }))
@@ -81,9 +80,10 @@ function mark(actor, wait = WAIT) {
   if (!timer) timer = setTimeout(flush, wait)
 }
 // ── moves players made on the site: take them, apply them, report back (every 30 s while this client sends) ──
-const TAKE_EVERY = 30_000, TAKE_PLAYING = 3_000   // every 3 s while a player is logged in (rolls, HP)
+const TAKE_PLAYING = 3_000   // how often the site's waiting changes are taken (rolls, HP, moves, orders)
 let taking = false, lastTake = 0
-const tick = () => { if (Date.now() - lastTake >= (anyPlaying() ? TAKE_PLAYING : TAKE_EVERY)) takeOps() }
+// every 3 s whenever Foundry is open: site rolls go to chat whether or not a player is logged in (2026-12-14)
+const tick = () => { if (Date.now() - lastTake >= TAKE_PLAYING) takeOps() }
 async function takeOps() {
   if (!ready() || !isSender() || taking || !applyMove) return
   taking = true; lastTake = Date.now()
