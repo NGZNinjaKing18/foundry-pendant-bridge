@@ -91,7 +91,36 @@ async function actorFor(c, size) {
     const have = foundry.utils.getProperty(a, "system.cargo.crew") || []
     if (have.length !== 1 || have[0]?.quantity !== want[0].quantity) { try { await a.update({ "system.cargo.crew": want }) } catch { /* another system shape */ } }
   }
+  // Real goods on the cart (RealmScreen Supply P8): copies of the world's Items, quantities = the loads of the
+  // supply line it runs. Only when RealmScreen sends cargoItems (a caravan that runs a line); others are left alone.
+  if (Array.isArray(c.cargoItems)) { try { await syncCargo(a, c.cargoItems) } catch (e) { console.warn("[pendant-bridge] caravan cargo", e) } }
   return a
+}
+
+// [{ itemId, qty }] → the actor's cargo items (flagged cargoOf = the world Item's id): made, re-counted, removed.
+async function syncCargo(actor, list) {
+  const want = new Map()
+  for (const x of list) if (x && x.itemId && Number(x.qty) > 0) want.set(String(x.itemId), Math.round(Number(x.qty)))
+  const have = actor.items.filter(i => i.getFlag?.(MOD, "cargoOf"))
+  const gone = have.filter(i => !want.has(String(i.getFlag(MOD, "cargoOf")))).map(i => i.id)
+  if (gone.length) await actor.deleteEmbeddedDocuments("Item", gone)
+  const make = [], recount = []
+  for (const [itemId, qty] of want) {
+    const own = have.find(i => String(i.getFlag(MOD, "cargoOf")) === itemId)
+    if (own) {
+      if (foundry.utils.hasProperty(own, "system.quantity") && own.system.quantity !== qty) recount.push({ _id: own.id, "system.quantity": qty })
+      continue
+    }
+    const src = game.items?.get(itemId)
+    if (!src) continue
+    const data = src.toObject()
+    delete data._id; delete data.folder
+    if (foundry.utils.hasProperty(data, "system.quantity")) data.system.quantity = qty
+    foundry.utils.setProperty(data, `flags.${MOD}.cargoOf`, itemId)
+    make.push(data)
+  }
+  if (recount.length) await actor.updateEmbeddedDocuments("Item", recount)
+  if (make.length) await actor.createEmbeddedDocuments("Item", make)
 }
 
 /** { sceneId, caravans, remove? } → reconcile that scene's caravan tokens (GM only). */
